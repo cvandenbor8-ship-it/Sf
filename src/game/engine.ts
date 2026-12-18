@@ -174,7 +174,6 @@ export class ShanghaiFpsEngine {
   private worldMuzzleLight: THREE.PointLight;
   private worldMuzzleTimer = 0;
   private composer: EffectComposer | null = null;
-  private dustMotes: THREE.Points | null = null;
   private shotFovPunch = 0;
 
   // Map data (Authentic imported Shanghai GLTF map!)
@@ -363,11 +362,11 @@ export class ShanghaiFpsEngine {
     this.weaponScene.environment = envTex;
     pmrem.dispose();
 
-    // Balanced warm/cool outdoor harbor lighting
-    this.hemiLight = new THREE.HemisphereLight(0xaac2d6, 0x706252, 0.92);
+    // Soft late-afternoon harbor lighting: warm sunlight with a brighter, neutral sky fill.
+    this.hemiLight = new THREE.HemisphereLight(0xb9cbd8, 0x777064, 1.08);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffdca3, 2.25);
+    this.sunLight = new THREE.DirectionalLight(0xffe3bd, 1.45);
     this.sunLight.position.set(62, 54, -42);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(2048, 2048);
@@ -381,11 +380,11 @@ export class ShanghaiFpsEngine {
     this.sunLight.shadow.normalBias = 0.03;
     this.scene.add(this.sunLight);
 
-    this.rimLight = new THREE.DirectionalLight(0x7ca2c8, 0.65);
+    this.rimLight = new THREE.DirectionalLight(0x91aec8, 0.32);
     this.rimLight.position.set(-50, 28, 58);
     this.scene.add(this.rimLight);
 
-    this.ambientClassic = new THREE.AmbientLight(0xffffff, 0.0);
+    this.ambientClassic = new THREE.AmbientLight(0xffffff, 0.18);
     this.scene.add(this.ambientClassic);
 
     // Crisp weapon viewmodel 3-point lighting so brushed steel & scratches gleam
@@ -410,40 +409,6 @@ export class ShanghaiFpsEngine {
     this.scene.add(this.skyDome);
     this.water = createRealisticHarborWater();
     this.scene.add(this.water.mesh);
-
-    // Atmospheric golden-hour harbor dust motes
-    const moteCount = this.isSoftwareGl ? 60 : 220;
-    const motePos = new Float32Array(moteCount * 3);
-    for (let i = 0; i < moteCount; i++) {
-      motePos[i * 3] = (Math.random() - 0.5) * 90;
-      motePos[i * 3 + 1] = 2.2 + Math.random() * 11.5;
-      motePos[i * 3 + 2] = (Math.random() - 0.5) * 95;
-    }
-    const moteGeo = new THREE.BufferGeometry();
-    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
-    const moteCanvas = document.createElement('canvas');
-    moteCanvas.width = 32;
-    moteCanvas.height = 32;
-    const mctx = moteCanvas.getContext('2d')!;
-    const mg = mctx.createRadialGradient(16, 16, 1, 16, 16, 15);
-    mg.addColorStop(0, 'rgba(255, 240, 205, 0.95)');
-    mg.addColorStop(0.45, 'rgba(255, 224, 170, 0.45)');
-    mg.addColorStop(1, 'rgba(255, 224, 170, 0)');
-    mctx.fillStyle = mg;
-    mctx.fillRect(0, 0, 32, 32);
-    const moteTex = new THREE.CanvasTexture(moteCanvas);
-    moteTex.needsUpdate = true;
-    const moteMat = new THREE.PointsMaterial({
-      color: 0xffe8bf,
-      map: moteTex,
-      size: 0.22,
-      transparent: true,
-      opacity: 0.38,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    this.dustMotes = new THREE.Points(moteGeo, moteMat);
-    this.scene.add(this.dustMotes);
 
     // Cinematic hardware-only Bloom post-processing (muzzle flash, tracers, visors, sun glint)
     if (!this.isSoftwareGl) {
@@ -696,13 +661,15 @@ export class ShanghaiFpsEngine {
     if (this.garageDoors) this.garageDoors.visible = isLit;
     if (this.mapWindows) this.mapWindows.visible = isLit;
     if (isLit) {
-      this.scene.fog = new THREE.FogExp2(0xd0b896, 0.0065);
-      this.scene.background = new THREE.Color(0xcfb591);
-      this.hemiLight.intensity = 0.92;
-      this.sunLight.intensity = 2.25;
-      this.rimLight.intensity = 0.65;
-      this.ambientClassic.intensity = 0.0;
-      this.renderer.toneMappingExposure = 1.1;
+      // Remastered keeps the warm harbor sunset, but uses Classic-like sky fill
+      // so shaded walls and the ground retain detail instead of crushing to black.
+      this.scene.fog = new THREE.FogExp2(0xc9c0ae, 0.0045);
+      this.scene.background = new THREE.Color(0xc9b99e);
+      this.hemiLight.intensity = 1.12;
+      this.sunLight.intensity = 1.42;
+      this.rimLight.intensity = 0.34;
+      this.ambientClassic.intensity = 0.22;
+      this.renderer.toneMappingExposure = 1.05;
     } else {
       this.scene.fog = new THREE.FogExp2(0xcfd8de, 0.003);
       this.scene.background = new THREE.Color(0xcfd8de);
@@ -1083,10 +1050,6 @@ export class ShanghaiFpsEngine {
       this.worldMuzzleLight.intensity = Math.max(0, this.worldMuzzleTimer / 0.06) * 28;
     } else {
       this.worldMuzzleLight.intensity = 0;
-    }
-    if (this.dustMotes) {
-      this.dustMotes.rotation.y += dt * 0.009;
-      this.dustMotes.position.y = Math.sin(this.elapsed * 0.35) * 0.35;
     }
     if (this.lampSystem) {
       this.lampSystem.updateLights(this.playerPos, this.elapsed, this.graphics === 'remastered');
