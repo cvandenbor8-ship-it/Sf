@@ -252,7 +252,7 @@ function addDoor(root: THREE.Group, spec: PersonnelDoorSpec, materials: {
   root.add(door);
 
   const w = spec.width, h = spec.height;
-  const frame = 0.075;
+  const frame = 0.12; // wider industrial frame; narrows the leaf without moving the opening
   const leafW = w - frame * 2.1;
   const leafH = h - frame * 2.0;
   const face = 1;
@@ -288,12 +288,7 @@ function addDoor(root: THREE.Group, spec: PersonnelDoorSpec, materials: {
   addLeverSet(door, handleX, handleY, 1, materials.stainless, materials.dark, shadow);
   addLeverSet(door, handleX, handleY, -1, materials.stainless, materials.dark, shadow);
 
-  // Small, flush optical peephole with a machined rim on both sides.
-  const eyeY = h * 0.245;
-  for (const side of [-1, 1]) {
-    cylinder(door, 0.039, 0.014, [0, eyeY, side > 0 ? 0.116 : 0.026], materials.stainless, 'z', 32);
-    cylinder(door, 0.025, 0.016, [0, eyeY, side > 0 ? 0.132 : 0.010], materials.glass, 'z', 24);
-  }
+  // Peephole removed: clean steel door face, as requested.
 
   // A closer on the exterior face only; the arm is linked to the frame-side pivot.
   addCloser(door, leafW, leafH, face, materials.stainless, materials.dark, shadow);
