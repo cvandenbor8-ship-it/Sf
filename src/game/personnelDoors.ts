@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 
+/**
+ * Shanghai personnel-door replacement.
+ * World-space openings are intentionally unchanged; only the door asset is rebuilt.
+ */
 export interface PersonnelDoorSpec {
   id: string;
   x: number;
@@ -32,274 +36,284 @@ export function stripClassicPersonnelDoorTriangles(source: THREE.BufferGeometry)
   const kept: number[] = [];
   for (let i = 0; i < index.count; i += 3) {
     const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
-    const matches = [a, b, c].every((v) =>
+    const isDoor = [a, b, c].every((v) =>
       uv.getX(v) >= DOOR_U_MIN && uv.getX(v) <= DOOR_U_MAX &&
       uv.getY(v) >= DOOR_V_MIN && uv.getY(v) <= DOOR_V_MAX
     );
-    if (!matches) kept.push(a, b, c);
+    if (!isDoor) kept.push(a, b, c);
   }
-  const result = source.clone();
-  result.setIndex(kept);
-  result.computeBoundingSphere();
-  return result;
+  const geometry = source.clone();
+  geometry.setIndex(kept);
+  geometry.computeBoundingSphere();
+  return geometry;
 }
 
-function standard(color: number, metalness: number, roughness: number): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, metalness, roughness, envMapIntensity: 0.65 });
+function mat(color: number, metalness: number, roughness: number): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color, metalness, roughness, envMapIntensity: 0.72 });
 }
 
-function createPaintMaterial(aniso: number): THREE.MeshStandardMaterial {
-  const width = 1024, height = 2048;
+function paint(aniso: number): THREE.MeshStandardMaterial {
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = 1024;
+  canvas.height = 2048;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return standard(0x465e6b, 0.48, 0.58);
+  if (!ctx) return mat(0x526a76, 0.5, 0.58);
 
-  const base = ctx.createLinearGradient(0, 0, width, height);
-  base.addColorStop(0, '#536b77');
-  base.addColorStop(0.22, '#4d6571');
-  base.addColorStop(0.68, '#465e6a');
-  base.addColorStop(1, '#3e5662');
+  const base = ctx.createLinearGradient(0, 0, 160, 2048);
+  base.addColorStop(0, '#5b7079');
+  base.addColorStop(0.18, '#536a75');
+  base.addColorStop(0.56, '#4d6571');
+  base.addColorStop(1, '#425965');
   ctx.fillStyle = base;
-  ctx.fillRect(0, 0, width, height);
+  ctx.fillRect(0, 0, 1024, 2048);
 
-  // Restrained powder-coated steel grain. Subtle enough to read as paint, not noise.
-  let seed = 19371;
-  const rand = () => {
+  // Fine, subtle enamel stipple and restrained age marks.
+  let seed = 420731;
+  const random = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
-  for (let i = 0; i < 18000; i++) {
-    const x = rand() * width, y = rand() * height;
-    const alpha = 0.012 + rand() * 0.028;
-    ctx.fillStyle = rand() > 0.5 ? `rgba(225,232,232,${alpha})` : `rgba(8,18,24,${alpha})`;
-    ctx.fillRect(x, y, 1 + rand() * 2, 1 + rand() * 2);
+  for (let i = 0; i < 26000; i++) {
+    const alpha = 0.008 + random() * 0.025;
+    ctx.fillStyle = random() > 0.5
+      ? `rgba(225,232,232,${alpha})`
+      : `rgba(9,20,27,${alpha})`;
+    ctx.fillRect(random() * 1024, random() * 2048, 1 + random() * 1.5, 1 + random() * 2.5);
   }
-
-  // Gentle vertical weathering and a few very fine, non-repeating rain marks.
-  for (let i = 0; i < 42; i++) {
-    const x = rand() * width;
-    const length = 70 + rand() * 420;
-    const streak = ctx.createLinearGradient(x, 0, x + 3, length);
-    streak.addColorStop(0, 'rgba(17,28,34,0.12)');
-    streak.addColorStop(0.65, 'rgba(17,28,34,0.035)');
-    streak.addColorStop(1, 'rgba(17,28,34,0)');
+  for (let i = 0; i < 24; i++) {
+    const x = random() * 1024;
+    const length = 90 + random() * 500;
+    const streak = ctx.createLinearGradient(x, 0, x + 2, length);
+    streak.addColorStop(0, 'rgba(20,30,36,0.10)');
+    streak.addColorStop(1, 'rgba(20,30,36,0)');
     ctx.fillStyle = streak;
-    ctx.fillRect(x, 0, 1 + rand() * 2, length);
+    ctx.fillRect(x, 0, 1 + random() * 2, length);
   }
 
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = Math.min(12, aniso);
-  map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
-  map.generateMipmaps = true;
-  map.minFilter = THREE.LinearMipmapLinearFilter;
-  map.magFilter = THREE.LinearFilter;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = Math.min(16, aniso);
+  texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
   return new THREE.MeshStandardMaterial({
-    map,
-    color: 0xffffff,
-    metalness: 0.42,
-    roughness: 0.61,
-    envMapIntensity: 0.5,
+    map: texture, metalness: 0.38, roughness: 0.64, envMapIntensity: 0.58,
   });
 }
 
-function addBox(
+function box(
   parent: THREE.Group,
   size: [number, number, number],
   position: [number, number, number],
   material: THREE.Material,
-  castShadow: boolean,
+  shadow: boolean,
 ): THREE.Mesh {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
   mesh.position.set(...position);
-  mesh.castShadow = castShadow;
+  mesh.castShadow = shadow;
   mesh.receiveShadow = true;
   parent.add(mesh);
   return mesh;
 }
 
-function addCylinderBetween(
+function cylinder(
   parent: THREE.Group,
-  start: THREE.Vector3,
-  end: THREE.Vector3,
   radius: number,
+  length: number,
+  position: [number, number, number],
   material: THREE.Material,
-  segments = 16,
+  axis: 'x' | 'y' | 'z' = 'y',
+  segments = 20,
 ): THREE.Mesh {
-  const delta = new THREE.Vector3().subVectors(end, start);
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, delta.length(), segments), material);
-  mesh.position.copy(start).add(end).multiplyScalar(0.5);
-  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, segments), material);
+  if (axis === 'x') mesh.rotation.z = Math.PI / 2;
+  if (axis === 'z') mesh.rotation.x = Math.PI / 2;
+  mesh.position.set(...position);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   parent.add(mesh);
   return mesh;
 }
 
-function addHinge(
-  door: THREE.Group,
-  x: number,
-  y: number,
-  z: number,
-  steel: THREE.Material,
-  dark: THREE.Material,
-  castShadow: boolean,
-): void {
-  // A real butt hinge: two leaves on opposite sides of the knuckle, with a vertical pin.
-  addBox(door, [0.072, 0.19, 0.012], [x + 0.038, y, z], steel, castShadow);
-  addBox(door, [0.072, 0.19, 0.012], [x - 0.038, y, z], steel, castShadow);
-  const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.205, 16), dark);
-  pin.position.set(x, y, z + 0.012);
-  pin.castShadow = castShadow;
-  door.add(pin);
-  for (const offset of [-0.061, 0, 0.061]) {
-    const knuckle = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.052, 16), steel);
-    knuckle.position.set(x, y + offset, z + 0.014);
-    knuckle.castShadow = castShadow;
-    door.add(knuckle);
+function addPressedLeaf(parent: THREE.Group, width: number, height: number, depth: number, enamel: THREE.Material, trim: THREE.Material, shadow: boolean): void {
+  // A single thick, bevel-edged steel skin with a real recessed centre panel.
+  const outer = new THREE.Shape();
+  outer.moveTo(-width / 2, -height / 2);
+  outer.lineTo(width / 2, -height / 2);
+  outer.lineTo(width / 2, height / 2);
+  outer.lineTo(-width / 2, height / 2);
+  outer.closePath();
+
+  const inset = new THREE.Path();
+  const px = width * 0.105, py = height * 0.105;
+  inset.moveTo(-width / 2 + px, -height / 2 + py);
+  inset.lineTo(-width / 2 + px, height / 2 - py);
+  inset.lineTo(width / 2 - px, height / 2 - py);
+  inset.lineTo(width / 2 - px, -height / 2 + py);
+  inset.closePath();
+  outer.holes.push(inset);
+
+  const skin = new THREE.ExtrudeGeometry(outer, {
+    depth, bevelEnabled: true, bevelSegments: 3, steps: 1,
+    bevelSize: 0.009, bevelThickness: 0.008, curveSegments: 2,
+  });
+  skin.computeVertexNormals();
+  const shell = new THREE.Mesh(skin, enamel);
+  shell.position.z = 0.035;
+  shell.castShadow = shadow;
+  shell.receiveShadow = true;
+  parent.add(shell);
+
+  // Recessed inner field sits behind the rolled perimeter, not on top as trim strips.
+  box(parent, [width - px * 2 - 0.018, height - py * 2 - 0.018, 0.018],
+    [0, 0, 0.047], enamel, shadow);
+
+  // A shallow pressed inner bead catches light around the recessed field.
+  const innerW = width - px * 2 - 0.055;
+  const innerH = height - py * 2 - 0.055;
+  const bead = 0.012;
+  box(parent, [innerW, bead, 0.012], [0, innerH / 2, 0.064], trim, shadow);
+  box(parent, [innerW, bead, 0.012], [0, -innerH / 2, 0.064], trim, shadow);
+  box(parent, [bead, innerH, 0.012], [-innerW / 2, 0, 0.064], trim, shadow);
+  box(parent, [bead, innerH, 0.012], [innerW / 2, 0, 0.064], trim, shadow);
+}
+
+function addHingePair(parent: THREE.Group, x: number, y: number, shadow: boolean, steel: THREE.Material, dark: THREE.Material): void {
+  // Hinge knuckle sits exactly on the door/frame seam. Leaves extend onto both parts.
+  for (const face of [-1, 1]) {
+    box(parent, [0.105, 0.17, 0.012], [x - 0.045, y, face * 0.108], steel, shadow);
+    box(parent, [0.105, 0.17, 0.012], [x + 0.045, y, face * 0.108], steel, shadow);
+  }
+  cylinder(parent, 0.014, 0.205, [x, y, 0], dark, 'y', 20);
+  for (const offset of [-0.064, 0, 0.064]) {
+    cylinder(parent, 0.021, 0.052, [x, y + offset, 0], steel, 'y', 20);
+  }
+  // Real hinge fixing screws, two per leaf, visible from both faces.
+  for (const face of [-1, 1]) {
+    for (const dx of [-0.075, 0.075]) {
+      cylinder(parent, 0.0065, 0.008, [x + dx, y, face * 0.118], dark, 'z', 10);
+    }
   }
 }
 
-function addDoorCloser(
-  door: THREE.Group,
-  w: number,
-  h: number,
-  steel: THREE.Material,
-  dark: THREE.Material,
-  castShadow: boolean,
-): void {
-  // Compact hydraulic closer mounted on the upper rail, with a proper articulated arm.
-  const bodyX = w * 0.17;
-  const bodyY = h * 0.5 - 0.13;
-  addBox(door, [0.31, 0.066, 0.073], [bodyX, bodyY, 0.104], dark, castShadow);
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.018, 20), steel);
-  cap.rotation.z = Math.PI / 2;
-  cap.position.set(bodyX + 0.16, bodyY, 0.105);
-  door.add(cap);
-  const pivotA = new THREE.Vector3(bodyX - 0.04, bodyY + 0.035, 0.15);
-  const pivotB = new THREE.Vector3(-w * 0.20, h * 0.5 - 0.025, 0.19);
-  const pivotC = new THREE.Vector3(-w * 0.31, h * 0.5 - 0.025, 0.19);
-  addCylinderBetween(door, pivotA, pivotB, 0.012, steel, 12);
-  addCylinderBetween(door, pivotB, pivotC, 0.010, steel, 12);
-  for (const p of [pivotA, pivotB, pivotC]) {
-    const joint = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 8), dark);
+function addLeverSet(parent: THREE.Group, x: number, y: number, face: number, steel: THREE.Material, dark: THREE.Material, shadow: boolean): void {
+  // Back-to-back lever handles: the handle remains visible from either side of the door.
+  cylinder(parent, 0.052, 0.018, [x, y, face * 0.092], steel, 'z', 28);
+  cylinder(parent, 0.014, 0.078, [x, y, face * 0.132], dark, 'z', 18);
+  cylinder(parent, 0.013, 0.205, [x + 0.088, y, face * 0.157], steel, 'x', 18);
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.014, 16, 10), steel);
+  tip.position.set(x + 0.19, y, face * 0.157);
+  tip.castShadow = shadow;
+  parent.add(tip);
+
+  // Euro-profile cylinder and keyway below the lever.
+  cylinder(parent, 0.031, 0.016, [x, y - 0.105, face * 0.095], steel, 'z', 24);
+  cylinder(parent, 0.017, 0.018, [x, y - 0.105, face * 0.108], dark, 'z', 20);
+  box(parent, [0.004, 0.015, 0.003], [x, y - 0.105, face * 0.12], steel, shadow);
+}
+
+function addCloser(parent: THREE.Group, width: number, height: number, face: number, steel: THREE.Material, dark: THREE.Material, shadow: boolean): void {
+  // Proper compact surface closer, mounted above the leaf with a two-piece articulated arm.
+  const bx = -width * 0.16;
+  const by = height * 0.5 - 0.105;
+  box(parent, [0.27, 0.058, 0.064], [bx, by, face * 0.108], dark, shadow);
+  cylinder(parent, 0.027, 0.02, [bx + 0.14, by, face * 0.108], steel, 'x', 20);
+  const a = new THREE.Vector3(bx - 0.04, by + 0.03, face * 0.15);
+  const b = new THREE.Vector3(width * 0.12, height * 0.5 - 0.018, face * 0.15);
+  const c = new THREE.Vector3(width * 0.28, height * 0.5 - 0.018, face * 0.15);
+  const link = (start: THREE.Vector3, end: THREE.Vector3, radius: number) => {
+    const delta = new THREE.Vector3().subVectors(end, start);
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, delta.length(), 14), steel);
+    rod.position.copy(start).add(end).multiplyScalar(0.5);
+    rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
+    rod.castShadow = shadow;
+    parent.add(rod);
+  };
+  link(a, b, 0.011);
+  link(b, c, 0.009);
+  for (const p of [a, b, c]) {
+    const joint = new THREE.Mesh(new THREE.SphereGeometry(0.016, 14, 10), dark);
     joint.position.copy(p);
-    door.add(joint);
+    parent.add(joint);
   }
 }
 
-function addPersonnelDoor(root: THREE.Group, spec: PersonnelDoorSpec, mats: {
-  leaf: THREE.MeshStandardMaterial;
+function addDoor(root: THREE.Group, spec: PersonnelDoorSpec, materials: {
+  enamel: THREE.MeshStandardMaterial;
   frame: THREE.MeshStandardMaterial;
   trim: THREE.MeshStandardMaterial;
   stainless: THREE.MeshStandardMaterial;
-  darkMetal: THREE.MeshStandardMaterial;
+  dark: THREE.MeshStandardMaterial;
   rubber: THREE.MeshStandardMaterial;
   glass: THREE.MeshStandardMaterial;
-}, castShadow: boolean): void {
+}, shadow: boolean): void {
   const door = new THREE.Group();
+  door.name = `Shanghai personnel door ${spec.id}`;
   door.position.set(spec.x, spec.y, spec.z + 0.012);
   door.rotation.y = spec.rotY;
   root.add(door);
 
   const w = spec.width, h = spec.height;
-  const frame = 0.072;
-  const leafW = w - frame * 2.15;
-  const leafH = h - frame * 2.05;
-  const front = 0.075;
-  const hingeX = -leafW * 0.5 + 0.018;
-  const handleX = leafW * 0.5 - 0.17;
+  const frame = 0.075;
+  const leafW = w - frame * 2.1;
+  const leafH = h - frame * 2.0;
+  const face = 1;
 
-  // Deep shadow reveal, steel frame and continuous EPDM weather seal.
-  addBox(door, [w, h, 0.035], [0, 0, -0.025], mats.rubber, castShadow);
-  addBox(door, [frame, h, 0.105], [-w * 0.5 + frame * 0.5, 0, 0.025], mats.frame, castShadow);
-  addBox(door, [frame, h, 0.105], [w * 0.5 - frame * 0.5, 0, 0.025], mats.frame, castShadow);
-  addBox(door, [w, frame, 0.105], [0, h * 0.5 - frame * 0.5, 0.025], mats.frame, castShadow);
-  addBox(door, [w, frame * 0.85, 0.105], [0, -h * 0.5 + frame * 0.43, 0.025], mats.frame, castShadow);
+  // Deep, dark opening reveal and a separate welded steel frame.
+  box(door, [w, h, 0.045], [0, 0, -0.035], materials.rubber, shadow);
+  box(door, [frame, h, 0.12], [-w / 2 + frame / 2, 0, 0.018], materials.frame, shadow);
+  box(door, [frame, h, 0.12], [w / 2 - frame / 2, 0, 0.018], materials.frame, shadow);
+  box(door, [w, frame, 0.12], [0, h / 2 - frame / 2, 0.018], materials.frame, shadow);
+  box(door, [w, frame * 0.9, 0.12], [0, -h / 2 + frame * 0.45, 0.018], materials.frame, shadow);
 
-  // One-piece powder-coated leaf with a subtle pressed perimeter and lower kick plate.
-  addBox(door, [leafW, leafH, 0.066], [0, 0, 0.048], mats.leaf, castShadow);
-  const edge = 0.018;
-  addBox(door, [leafW - 0.10, edge, 0.009], [0, leafH * 0.5 - 0.11, 0.087], mats.trim, castShadow);
-  addBox(door, [leafW - 0.10, edge, 0.009], [0, -leafH * 0.5 + 0.11, 0.087], mats.trim, castShadow);
-  addBox(door, [edge, leafH - 0.20, 0.009], [-leafW * 0.5 + 0.05, 0, 0.087], mats.trim, castShadow);
-  addBox(door, [edge, leafH - 0.20, 0.009], [leafW * 0.5 - 0.05, 0, 0.087], mats.trim, castShadow);
+  // The actual leaf is now a formed, bevel-edged pressed-steel panel, not a flat box.
+  addPressedLeaf(door, leafW, leafH, 0.064, materials.enamel, materials.trim, shadow);
 
-  // Brushed stainless kick plate with softly recessed fasteners.
-  const kickH = Math.min(0.22, leafH * 0.11);
-  addBox(door, [leafW * 0.88, kickH, 0.012], [0, -leafH * 0.5 + kickH * 0.62, 0.091], mats.stainless, castShadow);
-  for (const x of [-leafW * 0.40, leafW * 0.40]) {
-    const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.006, 12), mats.darkMetal);
-    screw.rotation.x = Math.PI / 2;
-    screw.position.set(x, -leafH * 0.5 + kickH * 0.62, 0.101);
-    door.add(screw);
+  // Folded steel edge returns and a separate brushed kick plate.
+  box(door, [0.024, leafH - 0.03, 0.025], [-leafW / 2 + 0.012, 0, 0.067], materials.frame, shadow);
+  box(door, [0.024, leafH - 0.03, 0.025], [leafW / 2 - 0.012, 0, 0.067], materials.frame, shadow);
+  const kickH = Math.min(0.19, leafH * 0.095);
+  box(door, [leafW * 0.84, kickH, 0.014], [0, -leafH / 2 + kickH * 0.58, 0.087], materials.stainless, shadow);
+  for (const x of [-leafW * 0.36, leafW * 0.36]) {
+    for (const side of [-1, 1]) cylinder(door, 0.006, 0.006, [x, -leafH / 2 + kickH * 0.58, side * 0.096], materials.dark, 'z', 10);
   }
 
-  // Three correctly separated butt hinges on the LEFT edge; the handle is on the RIGHT.
-  for (const fraction of [-0.34, 0, 0.34]) {
-    addHinge(door, hingeX, h * fraction, 0.095, mats.stainless, mats.darkMetal, castShadow);
+  // Correct physical layout, viewed from the front: hinges RIGHT, lever/lock LEFT.
+  // Hardware is modelled on BOTH faces so the visible side is never accidentally blank
+  // when a particular map wall faces the opposite direction.
+  const hingeX = leafW / 2 - 0.018;
+  for (const fraction of [-0.36, 0, 0.36]) {
+    addHingePair(door, hingeX, h * fraction, shadow, materials.stainless, materials.dark);
   }
-
-  // Modern satin-stainless lever set on the opposite edge (not a round knob).
+  const handleX = -leafW / 2 + 0.17;
   const handleY = -h * 0.12;
-  const rose = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.043, 0.018, 28), mats.stainless);
-  rose.rotation.x = Math.PI / 2;
-  rose.position.set(handleX, handleY, 0.098);
-  door.add(rose);
-  const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.085, 16), mats.darkMetal);
-  spindle.rotation.x = Math.PI / 2;
-  spindle.position.set(handleX, handleY, 0.112);
-  door.add(spindle);
-  const lever = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.19, 16), mats.stainless);
-  lever.rotation.z = Math.PI / 2;
-  lever.position.set(handleX - 0.095, handleY, 0.137);
-  door.add(lever);
-  const leverTip = new THREE.Mesh(new THREE.SphereGeometry(0.012, 12, 8), mats.stainless);
-  leverTip.position.set(handleX - 0.19, handleY, 0.137);
-  door.add(leverTip);
+  addLeverSet(door, handleX, handleY, 1, materials.stainless, materials.dark, shadow);
+  addLeverSet(door, handleX, handleY, -1, materials.stainless, materials.dark, shadow);
 
-  // Separate euro-cylinder escutcheon and keyway beneath the lever.
-  const lockRing = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.014, 24), mats.stainless);
-  lockRing.rotation.x = Math.PI / 2;
-  lockRing.position.set(handleX, handleY - 0.105, 0.098);
-  door.add(lockRing);
-  const keyCylinder = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.018, 20), mats.darkMetal);
-  keyCylinder.rotation.x = Math.PI / 2;
-  keyCylinder.position.set(handleX, handleY - 0.105, 0.108);
-  door.add(keyCylinder);
-  addBox(door, [0.004, 0.014, 0.003], [handleX, handleY - 0.105, 0.12], mats.stainless, castShadow);
-
-  // Flush peephole: dark optical glass, machined bezel and retaining ring.
+  // Small, flush optical peephole with a machined rim on both sides.
   const eyeY = h * 0.245;
-  const eyeBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.012, 32), mats.stainless);
-  eyeBezel.rotation.x = Math.PI / 2;
-  eyeBezel.position.set(0, eyeY, 0.091);
-  door.add(eyeBezel);
-  const eyeGlass = new THREE.Mesh(new THREE.SphereGeometry(0.026, 20, 12), mats.glass);
-  eyeGlass.scale.z = 0.30;
-  eyeGlass.position.set(0, eyeY, 0.103);
-  door.add(eyeGlass);
+  for (const side of [-1, 1]) {
+    cylinder(door, 0.039, 0.014, [0, eyeY, side * 0.096], materials.stainless, 'z', 32);
+    cylinder(door, 0.025, 0.016, [0, eyeY, side * 0.105], materials.glass, 'z', 24);
+  }
 
-  addDoorCloser(door, leafW, leafH, mats.stainless, mats.darkMetal, castShadow);
+  // A closer on the exterior face only; the arm is linked to the frame-side pivot.
+  addCloser(door, leafW, leafH, face, materials.stainless, materials.dark, shadow);
 
-  // Continuous threshold and discreet perimeter gasket reveal.
-  addBox(door, [leafW + 0.018, 0.024, 0.11], [0, -h * 0.5 + 0.014, 0.047], mats.stainless, castShadow);
+  // Continuous threshold and small sill nosing.
+  box(door, [leafW + 0.035, 0.026, 0.13], [0, -h / 2 + 0.012, 0.025], materials.stainless, shadow);
 }
 
 export function buildShanghaiPersonnelDoors(aniso: number, castShadow: boolean): THREE.Group {
   const root = new THREE.Group();
-  root.name = 'Shanghai realistic steel personnel doors';
-  const mats = {
-    leaf: createPaintMaterial(aniso),
-    frame: standard(0x303b42, 0.58, 0.66),
-    trim: standard(0x64737a, 0.62, 0.48),
-    stainless: standard(0x9ca6aa, 0.82, 0.31),
-    darkMetal: standard(0x30383d, 0.68, 0.44),
-    rubber: standard(0x151b1f, 0.05, 0.94),
-    glass: standard(0x10212a, 0.72, 0.12),
+  root.name = 'Shanghai fully rebuilt pressed-steel personnel doors';
+  const materials = {
+    enamel: paint(aniso),
+    frame: mat(0x303d44, 0.58, 0.68),
+    trim: mat(0x6a7b82, 0.62, 0.5),
+    stainless: mat(0x9ca6aa, 0.84, 0.3),
+    dark: mat(0x273238, 0.72, 0.42),
+    rubber: mat(0x10171b, 0.03, 0.95),
+    glass: mat(0x0d2028, 0.78, 0.14),
   };
-  for (const spec of SHANGHAI_PERSONNEL_DOORS) addPersonnelDoor(root, spec, mats, castShadow);
+  for (const spec of SHANGHAI_PERSONNEL_DOORS) addDoor(root, spec, materials, castShadow);
   return root;
 }
