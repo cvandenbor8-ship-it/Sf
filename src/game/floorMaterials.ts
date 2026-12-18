@@ -280,6 +280,8 @@ function createRoadMarkingMask(atlas: THREE.Texture): THREE.CanvasTexture | null
   const mask = new THREE.CanvasTexture(canvas);
   mask.wrapS = THREE.ClampToEdgeWrapping;
   mask.wrapT = THREE.ClampToEdgeWrapping;
+  // Match the source GLTF atlas orientation so its original road paint lines land exactly.
+  mask.flipY = atlas.flipY;
   mask.colorSpace = THREE.NoColorSpace;
   mask.needsUpdate = true;
   return mask;
