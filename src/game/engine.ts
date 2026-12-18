@@ -339,7 +339,9 @@ export class ShanghaiFpsEngine {
     });
     this.renderer.setSize(width, height);
     // Cap render resolution to avoid mobile/high-DPI fill-rate spikes while retaining crisp output.
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
+    // Phones are fill-rate limited: render at CSS resolution on touch devices,
+    // while desktop retains a modest high-DPI allowance.
+    this.renderer.setPixelRatio(this.isSoftwareGl || this.mobileActive ? 1 : Math.min(window.devicePixelRatio, 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
@@ -372,7 +374,7 @@ export class ShanghaiFpsEngine {
     this.sunLight = new THREE.DirectionalLight(0xffe3bd, 1.45);
     this.sunLight.position.set(62, 54, -42);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(this.mobileActive ? 1024 : 2048, this.mobileActive ? 1024 : 2048);
     this.sunLight.shadow.camera.left = -75;
     this.sunLight.shadow.camera.right = 75;
     this.sunLight.shadow.camera.top = 75;
@@ -414,7 +416,7 @@ export class ShanghaiFpsEngine {
     this.scene.add(this.water.mesh);
 
     // Cinematic hardware-only Bloom post-processing (muzzle flash, tracers, visors, sun glint)
-    if (!this.isSoftwareGl) {
+    if (!this.isSoftwareGl && !this.mobileActive) {
       const composer = new EffectComposer(this.renderer);
       composer.addPass(new RenderPass(this.scene, this.camera));
       const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.24, 0.34, 0.9);
