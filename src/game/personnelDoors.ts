@@ -177,37 +177,37 @@ function addPressedLeaf(parent: THREE.Group, width: number, height: number, dept
 }
 
 function addHingePair(parent: THREE.Group, x: number, y: number, shadow: boolean, steel: THREE.Material, dark: THREE.Material): void {
-  // Hinge knuckle sits exactly on the door/frame seam. Leaves extend onto both parts.
+  // Barrel is centred on the door/frame seam; each leaf is mounted flush to its own face.
   for (const face of [-1, 1]) {
-    box(parent, [0.105, 0.17, 0.012], [x - 0.045, y, face * 0.108], steel, shadow);
-    box(parent, [0.105, 0.17, 0.012], [x + 0.045, y, face * 0.108], steel, shadow);
-  }
-  cylinder(parent, 0.014, 0.205, [x, y, 0], dark, 'y', 20);
-  for (const offset of [-0.064, 0, 0.064]) {
-    cylinder(parent, 0.021, 0.052, [x, y + offset, 0], steel, 'y', 20);
-  }
-  // Real hinge fixing screws, two per leaf, visible from both faces.
-  for (const face of [-1, 1]) {
+    const surfaceZ = face > 0 ? 0.108 : 0.035;
+    box(parent, [0.105, 0.17, 0.012], [x - 0.045, y, surfaceZ + face * 0.007], steel, shadow);
+    box(parent, [0.105, 0.17, 0.012], [x + 0.045, y, surfaceZ + face * 0.007], steel, shadow);
     for (const dx of [-0.075, 0.075]) {
-      cylinder(parent, 0.0065, 0.008, [x + dx, y, face * 0.118], dark, 'z', 10);
+      cylinder(parent, 0.0065, 0.008, [x + dx, y, surfaceZ + face * 0.015], dark, 'z', 10);
     }
+  }
+  cylinder(parent, 0.014, 0.205, [x, y, 0.0715], dark, 'y', 20);
+  for (const offset of [-0.064, 0, 0.064]) {
+    cylinder(parent, 0.021, 0.052, [x, y + offset, 0.0715], steel, 'y', 20);
   }
 }
 
 function addLeverSet(parent: THREE.Group, x: number, y: number, face: number, steel: THREE.Material, dark: THREE.Material, shadow: boolean): void {
-  // Back-to-back lever handles: the handle remains visible from either side of the door.
-  cylinder(parent, 0.052, 0.018, [x, y, face * 0.092], steel, 'z', 28);
-  cylinder(parent, 0.014, 0.078, [x, y, face * 0.132], dark, 'z', 18);
-  cylinder(parent, 0.013, 0.205, [x + 0.088, y, face * 0.157], steel, 'x', 18);
+  // Opposed, through-bolted lever furniture. Every part is referenced to the actual skin face.
+  const skinZ = face > 0 ? 0.107 : 0.035;
+  const outward = (distance: number) => skinZ + face * distance;
+  cylinder(parent, 0.052, 0.018, [x, y, outward(0.012)], steel, 'z', 28);
+  cylinder(parent, 0.014, 0.078, [x, y, outward(0.045)], dark, 'z', 18);
+  cylinder(parent, 0.013, 0.205, [x + 0.088, y, outward(0.069)], steel, 'x', 18);
   const tip = new THREE.Mesh(new THREE.SphereGeometry(0.014, 16, 10), steel);
-  tip.position.set(x + 0.19, y, face * 0.157);
+  tip.position.set(x + 0.19, y, outward(0.069));
   tip.castShadow = shadow;
   parent.add(tip);
 
-  // Euro-profile cylinder and keyway below the lever.
-  cylinder(parent, 0.031, 0.016, [x, y - 0.105, face * 0.095], steel, 'z', 24);
-  cylinder(parent, 0.017, 0.018, [x, y - 0.105, face * 0.108], dark, 'z', 20);
-  box(parent, [0.004, 0.015, 0.003], [x, y - 0.105, face * 0.12], steel, shadow);
+  // Euro-profile cylinder and keyway beneath the lever.
+  cylinder(parent, 0.031, 0.016, [x, y - 0.105, outward(0.012)], steel, 'z', 24);
+  cylinder(parent, 0.017, 0.018, [x, y - 0.105, outward(0.027)], dark, 'z', 20);
+  box(parent, [0.004, 0.015, 0.003], [x, y - 0.105, outward(0.037)], steel, shadow);
 }
 
 function addCloser(parent: THREE.Group, width: number, height: number, face: number, steel: THREE.Material, dark: THREE.Material, shadow: boolean): void {
@@ -271,9 +271,9 @@ function addDoor(root: THREE.Group, spec: PersonnelDoorSpec, materials: {
   box(door, [0.024, leafH - 0.03, 0.025], [-leafW / 2 + 0.012, 0, 0.067], materials.frame, shadow);
   box(door, [0.024, leafH - 0.03, 0.025], [leafW / 2 - 0.012, 0, 0.067], materials.frame, shadow);
   const kickH = Math.min(0.19, leafH * 0.095);
-  box(door, [leafW * 0.84, kickH, 0.014], [0, -leafH / 2 + kickH * 0.58, 0.087], materials.stainless, shadow);
+  box(door, [leafW * 0.84, kickH, 0.014], [0, -leafH / 2 + kickH * 0.58, 0.116], materials.stainless, shadow);
   for (const x of [-leafW * 0.36, leafW * 0.36]) {
-    for (const side of [-1, 1]) cylinder(door, 0.006, 0.006, [x, -leafH / 2 + kickH * 0.58, side * 0.096], materials.dark, 'z', 10);
+    for (const side of [-1, 1]) cylinder(door, 0.006, 0.006, [x, -leafH / 2 + kickH * 0.58, 0.116 + side * 0.009], materials.dark, 'z', 10);
   }
 
   // Correct physical layout, viewed from the front: hinges RIGHT, lever/lock LEFT.
@@ -291,8 +291,8 @@ function addDoor(root: THREE.Group, spec: PersonnelDoorSpec, materials: {
   // Small, flush optical peephole with a machined rim on both sides.
   const eyeY = h * 0.245;
   for (const side of [-1, 1]) {
-    cylinder(door, 0.039, 0.014, [0, eyeY, side * 0.096], materials.stainless, 'z', 32);
-    cylinder(door, 0.025, 0.016, [0, eyeY, side * 0.105], materials.glass, 'z', 24);
+    cylinder(door, 0.039, 0.014, [0, eyeY, side > 0 ? 0.116 : 0.026], materials.stainless, 'z', 32);
+    cylinder(door, 0.025, 0.016, [0, eyeY, side > 0 ? 0.132 : 0.010], materials.glass, 'z', 24);
   }
 
   // A closer on the exterior face only; the arm is linked to the frame-side pivot.
