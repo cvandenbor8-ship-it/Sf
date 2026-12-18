@@ -338,7 +338,8 @@ export class ShanghaiFpsEngine {
       powerPreference: 'high-performance',
     });
     this.renderer.setSize(width, height);
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    // Cap render resolution to avoid mobile/high-DPI fill-rate spikes while retaining crisp output.
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
@@ -419,6 +420,9 @@ export class ShanghaiFpsEngine {
       const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.24, 0.34, 0.9);
       composer.addPass(bloomPass);
       composer.addPass(new OutputPass());
+      // Bloom is a finishing effect; keep its intermediate buffers at native CSS resolution.
+      // The main scene remains rendered at the renderer's capped pixel ratio.
+      composer.setPixelRatio(1);
       this.composer = composer;
     }
 
@@ -541,7 +545,10 @@ export class ShanghaiFpsEngine {
         this.classicMats.set(child, classicMat);
         this.remasteredMats.set(child, litMat);
         child.material = this.graphics === 'remastered' ? litMat : classicMat;
-        child.castShadow = !this.isSoftwareGl;
+        // Shanghai's imported architecture is static. Let it RECEIVE shadows, but do not
+        // redraw the entire high-poly map into the sun shadow map every frame.
+        // Added replacement assets retain their own selective shadow casting.
+        child.castShadow = false;
         child.receiveShadow = !this.isSoftwareGl;
       });
 
@@ -656,7 +663,9 @@ export class ShanghaiFpsEngine {
       if (mat) mesh.material = mat;
       const geo = isLit ? this.strippedGeos.get(mesh) : this.originalGeos.get(mesh);
       if (geo) mesh.geometry = geo;
-      mesh.castShadow = isLit && !this.isSoftwareGl;
+      // Static base-map meshes stay non-casters in both modes; remastered surfaces
+      // still receive shadows from the replacement props and doors.
+      mesh.castShadow = false;
       mesh.receiveShadow = isLit && !this.isSoftwareGl;
     }
     if (this.blueContainers) this.blueContainers.visible = isLit;
