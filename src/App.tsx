@@ -10,6 +10,7 @@ export default function App() {
   const engineRef = useRef<ShanghaiFpsEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [isTouch, setIsTouch] = useState(false);
+  const [startupError, setStartupError] = useState<string | null>(null);
 
   useEffect(() => {
     const touchDetected =
@@ -19,10 +20,18 @@ export default function App() {
 
     const container = mountRef.current;
     if (!container) return;
-    const engine = new ShanghaiFpsEngine(container, (snap) => {
-      setHud(snap);
-    });
-    engineRef.current = engine;
+    let engine: ShanghaiFpsEngine;
+    try {
+      engine = new ShanghaiFpsEngine(container, (snap) => {
+        setHud(snap);
+      });
+      engineRef.current = engine;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setStartupError(message || 'The 3D engine could not start.');
+      console.error('SF startup failed:', error);
+      return;
+    }
     return () => {
       engine.dispose();
       engineRef.current = null;
@@ -33,6 +42,28 @@ export default function App() {
     <div className="relative h-screen w-screen overflow-hidden bg-[#0e1216]">
       {/* Dedicated WebGL canvas mount isolated from React re-renders */}
       <div ref={mountRef} className="fixed inset-0 h-full w-full" />
+
+      {!hud && !startupError && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0e1216] px-6 text-center text-stone-100">
+          <div>
+            <div className="text-2xl font-bold tracking-widest">SOLDIER FRONT</div>
+            <div className="mt-3 text-sm text-stone-400">Starting 3D engine and loading Shanghai...</div>
+            <div className="mx-auto mt-5 h-1 w-48 overflow-hidden rounded bg-stone-800">
+              <div className="h-full w-1/3 animate-pulse rounded bg-cyan-500" />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {startupError && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#0e1216] px-6 text-stone-100">
+          <div className="max-w-lg rounded-xl border border-red-500/40 bg-[#171d23] p-6">
+            <div className="text-xl font-bold">3D engine failed to start</div>
+            <p className="mt-3 break-words text-sm text-stone-300">{startupError}</p>
+            <p className="mt-4 text-xs text-stone-500">This is a startup error, not a loading delay. Try a browser with WebGL enabled.</p>
+          </div>
+        </div>
+      )}
 
       {hud && (hud.phase === 'playing' || hud.phase === 'paused') && (
         <Hud snap={hud} touchMode={isTouch} />
