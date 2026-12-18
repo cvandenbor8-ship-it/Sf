@@ -46,8 +46,10 @@ export function stripClassicPersonnelDoorTriangles(source: THREE.BufferGeometry)
     const cu = (uv.getX(a) + uv.getX(b) + uv.getX(c)) / 3;
     const cv = (uv.getY(a) + uv.getY(b) + uv.getY(c)) / 3;
     const isPersonnelDoor =
-      cu >= DOOR_U_MIN && cu <= DOOR_U_MAX &&
-      cv >= DOOR_V_MIN && cv <= DOOR_V_MAX;
+      [a, b, c].every((vertex) =>
+        uv.getX(vertex) >= DOOR_U_MIN && uv.getX(vertex) <= DOOR_U_MAX &&
+        uv.getY(vertex) >= DOOR_V_MIN && uv.getY(vertex) <= DOOR_V_MAX
+      ) && cu >= DOOR_U_MIN && cu <= DOOR_U_MAX && cv >= DOOR_V_MIN && cv <= DOOR_V_MAX;
     if (!isPersonnelDoor) kept.push(a, b, c);
   }
 
@@ -123,7 +125,7 @@ function addPersonnelDoor(
   castShadow: boolean,
 ): void {
   const g = new THREE.Group();
-  g.position.set(spec.x, spec.y, spec.z + 0.018);
+  g.position.set(spec.x, spec.y, spec.z);
   g.rotation.y = spec.rotY;
   root.add(g);
 
