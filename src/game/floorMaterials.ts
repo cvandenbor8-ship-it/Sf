@@ -270,8 +270,10 @@ function createRoadMarkingMask(atlas: THREE.Texture): THREE.CanvasTexture | null
       const luminance = data[i] * 0.30 + data[i + 1] * 0.59 + data[i + 2] * 0.11;
       const neutral = Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]) < 30;
       const paint = insideRoad && neutral && luminance > 150;
-      data[i] = data[i + 1] = data[i + 2] = 255;
-      data[i + 3] = paint ? Math.min(235, Math.max(0, (luminance - 140) * 3)) : 0;
+      const coverage = paint ? Math.min(255, Math.max(0, (luminance - 140) * 3)) : 0;
+      // Three.js alphaMap samples the green channel (not the canvas alpha channel).
+      data[i] = data[i + 1] = data[i + 2] = coverage;
+      data[i + 3] = 255;
     }
   }
   ctx.putImageData(pixels, 0, 0);
