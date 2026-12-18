@@ -287,13 +287,15 @@ export function buildShanghaiFloorOverlays(
       const centerV = (va + vb + vc) / 3;
 
       // Road asphalt atlas island: lower-left street section of the original Shanghai atlas.
-      const isRoad = centerU >= 0.0 && centerU <= 0.29 &&
-        centerV >= 0.42 && centerV <= 0.57 &&
-        maxU - minU < 0.09 && maxV - minV < 0.09;
-      // Concrete slab atlas island: grey aggregate slab patch, reused across raised map levels.
-      const isConcrete = centerU >= 0.42 && centerU <= 0.58 &&
-        centerV >= 0.43 && centerV <= 0.56 &&
-        maxU - minU < 0.09 && maxV - minV < 0.09;
+      const isRoad = minU >= 0.0 && maxU <= 0.29 &&
+        minV >= 0.42 && maxV <= 0.57 &&
+        centerU >= 0.0 && centerU <= 0.29 &&
+        centerV >= 0.42 && centerV <= 0.57;
+      // Concrete slab atlas island spans a wider UV patch; keep every vertex inside that island.
+      const isConcrete = minU >= 0.42 && maxU <= 0.58 &&
+        minV >= 0.43 && maxV <= 0.57 &&
+        centerU >= 0.42 && centerU <= 0.58 &&
+        centerV >= 0.43 && centerV <= 0.56;
       if (!isRoad && !isConcrete) continue;
 
       const positions = isRoad ? roadPositions : concretePositions;
