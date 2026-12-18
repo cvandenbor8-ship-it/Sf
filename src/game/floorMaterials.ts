@@ -201,25 +201,86 @@ function addConcreteWear(buffers: SurfaceBuffers) {
   buffers.height = new Uint8ClampedArray(h.getImageData(0, 0, TEXTURE_SIZE, TEXTURE_SIZE).data);
 }
 
-function createSurfaceMaterial(kind: SurfaceKind, maxAniso: number): THREE.MeshStandardMaterial {
-  const buffers = makeSurfaceBuffers(kind);
-  if (kind === 'road') addRoadWear(buffers);
-  else addConcreteWear(buffers);
+const textureLoader = new THREE.TextureLoader();
 
-  const material = new THREE.MeshStandardMaterial({
-    map: configureTexture(buffers.color, maxAniso, true),
-    roughnessMap: configureTexture(buffers.roughness, maxAniso, false),
-    bumpMap: configureTexture(buffers.height, maxAniso, false),
-    bumpScale: kind === 'road' ? 0.045 : 0.032,
-    roughness: kind === 'road' ? 0.94 : 0.9,
-    metalness: 0.015,
-    envMapIntensity: 0.45,
+function loadPbrTexture(url: string, maxAniso: number, isColor: boolean): THREE.Texture {
+  const texture = textureLoader.load(url);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  texture.anisotropy = Math.min(16, maxAniso);
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = true;
+  return texture;
+}
+
+function createSurfaceMaterial(kind: SurfaceKind, maxAniso: number): THREE.MeshStandardMaterial {
+  if (kind === 'road') {
+    // GenPBR M-11: seamless, CC0 asphalt with real crushed-stone aggregate and oil wear.
+    return new THREE.MeshStandardMaterial({
+      map: loadPbrTexture('https://genpbr.com/materials/asphalt/albedo.webp', maxAniso, true),
+      normalMap: loadPbrTexture('https://genpbr.com/materials/asphalt/normal.webp', maxAniso, false),
+      roughnessMap: loadPbrTexture('https://genpbr.com/materials/asphalt/roughness.webp', maxAniso, false),
+      roughness: 0.9,
+      metalness: 0,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      bumpScale: 0,
+      envMapIntensity: 0.35,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+  }
+
+  // Meshy / ambientCG exposed-aggregate concrete: real pebble aggregate, PBR normal and roughness.
+  return new THREE.MeshStandardMaterial({
+    map: loadPbrTexture('https://cdn.meshy.ai/landing-assets/textures/concrete/exposed-aggregate-concrete/exposed-aggregate-concrete-2k.jpg', maxAniso, true),
+    normalMap: loadPbrTexture('https://cdn.meshy.ai/ti_w%3A3840%2Cq%3A75/landing-assets/textures/concrete/exposed-aggregate-concrete/exposed-aggregate-concrete-normal.webp', maxAniso, false),
+    roughnessMap: loadPbrTexture('https://cdn.meshy.ai/ti_w%3A3840%2Cq%3A75/landing-assets/textures/concrete/exposed-aggregate-concrete/exposed-aggregate-concrete-roughness.webp', maxAniso, false),
+    roughness: 0.93,
+    metalness: 0,
+    normalScale: new THREE.Vector2(0.8, 0.8),
+    envMapIntensity: 0.32,
     side: THREE.DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  return material;
+}
+
+function createRoadMarkingMask(atlas: THREE.Texture): THREE.CanvasTexture | null {
+  const image = atlas.image as CanvasImageSource & { width?: number; height?: number };
+  const width = image?.width || 0, height = image?.height || 0;
+  if (!width || !height) return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = width; canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(image, 0, 0, width, height);
+  const pixels = ctx.getImageData(0, 0, width, height);
+  const data = pixels.data;
+  // Retain only the faded white paint inside the original road atlas island.
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const u = x / width, v = 1 - y / height;
+      const insideRoad = u >= 0.0 && u <= 0.29 && v >= 0.42 && v <= 0.57;
+      const luminance = data[i] * 0.30 + data[i + 1] * 0.59 + data[i + 2] * 0.11;
+      const neutral = Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]) < 30;
+      const paint = insideRoad && neutral && luminance > 150;
+      data[i] = data[i + 1] = data[i + 2] = 255;
+      data[i + 3] = paint ? Math.min(235, Math.max(0, (luminance - 140) * 3)) : 0;
+    }
+  }
+  ctx.putImageData(pixels, 0, 0);
+  const mask = new THREE.CanvasTexture(canvas);
+  mask.wrapS = THREE.ClampToEdgeWrapping;
+  mask.wrapT = THREE.ClampToEdgeWrapping;
+  mask.colorSpace = THREE.NoColorSpace;
+  mask.needsUpdate = true;
+  return mask;
 }
 
 /**
@@ -231,7 +292,8 @@ function createSurfaceMaterial(kind: SurfaceKind, maxAniso: number): THREE.MeshS
 export function buildShanghaiFloorOverlays(
   meshes: THREE.Mesh[],
   maxAniso: number,
-  enableShadows: boolean
+  enableShadows: boolean,
+  atlasTexture?: THREE.Texture | null
 ): { group: THREE.Group; roadTriangles: number; concreteTriangles: number } {
   const group = new THREE.Group();
   group.name = 'Shanghai road and concrete material overlays';
@@ -239,6 +301,9 @@ export function buildShanghaiFloorOverlays(
   const roadPositions: number[] = [];
   const roadUvs: number[] = [];
   const roadNormals: number[] = [];
+  const roadAtlasUvs: number[] = [];
+  const markPositions: number[] = [];
+  const markUvs: number[] = [];
   const concretePositions: number[] = [];
   const concreteUvs: number[] = [];
   const concreteNormals: number[] = [];
@@ -287,27 +352,29 @@ export function buildShanghaiFloorOverlays(
       const centerV = (va + vb + vc) / 3;
 
       // Road asphalt atlas island: lower-left street section of the original Shanghai atlas.
-      const isRoad = minU >= 0.0 && maxU <= 0.29 &&
-        minV >= 0.42 && maxV <= 0.57 &&
-        centerU >= 0.0 && centerU <= 0.29 &&
+      const isRoad = centerU >= 0.0 && centerU <= 0.29 &&
         centerV >= 0.42 && centerV <= 0.57;
-      // Concrete slab atlas island spans a wider UV patch; keep every vertex inside that island.
-      const isConcrete = minU >= 0.42 && maxU <= 0.58 &&
-        minV >= 0.43 && maxV <= 0.57 &&
-        centerU >= 0.42 && centerU <= 0.58 &&
+      // The concrete atlas patch is reused by multiple slabs and raised walkways.
+      // Classify by triangle centre only; the old vertex-span cutoff omitted large floor polygons.
+      const isConcrete = centerU >= 0.42 && centerU <= 0.58 &&
         centerV >= 0.43 && centerV <= 0.56;
       if (!isRoad && !isConcrete) continue;
 
       const positions = isRoad ? roadPositions : concretePositions;
       const uvs = isRoad ? roadUvs : concreteUvs;
       const normals = isRoad ? roadNormals : concreteNormals;
-      for (const point of [a, b, c]) {
-        // Tiny normal offset avoids z-fighting without changing the map's collision or shape.
-        world.copy(point).addScaledVector(normal, 0.008);
+      for (const [vertex, point] of [[ia, a], [ib, b], [ic, c]] as const) {
+        // 1 mm render-only skin over the original floor; collision and navigation stay untouched.
+        world.copy(point).addScaledVector(normal, 0.001);
         positions.push(world.x, world.y, world.z);
-        // World-space mapping keeps texture scale consistent across differently sized floor polygons.
-        uvs.push(world.x / (isRoad ? 5.2 : 4.4), world.z / (isRoad ? 5.2 : 4.4));
+        // Real-world UV scale: one seamless tile covers about 4 metres of ground.
+        uvs.push(world.x / 4.0, world.z / 4.0);
         normals.push(normal.x, normal.y, normal.z);
+        if (isRoad) {
+          roadAtlasUvs.push(uv.getX(vertex), uv.getY(vertex));
+          markPositions.push(world.x, world.y + 0.0002, world.z);
+          markUvs.push(uv.getX(vertex), uv.getY(vertex));
+        }
       }
       if (isRoad) roadTriangles++;
       else concreteTriangles++;
@@ -335,9 +402,34 @@ export function buildShanghaiFloorOverlays(
     group.add(overlay);
   };
 
-  addOverlay('Shanghai high-detail asphalt road', roadPositions, roadUvs, roadNormals, createSurfaceMaterial('road', maxAniso));
-  addOverlay('Shanghai high-detail concrete floors', concretePositions, concreteUvs, concreteNormals, createSurfaceMaterial('concrete', maxAniso));
+  addOverlay('Shanghai photographic PBR asphalt road skin', roadPositions, roadUvs, roadNormals, createSurfaceMaterial('road', maxAniso));
+  addOverlay('Shanghai exposed-aggregate concrete skin', concretePositions, concreteUvs, concreteNormals, createSurfaceMaterial('concrete', maxAniso));
 
-  group.visible = false;
+  // A separate paint pass restores the original road-line geometry after the asphalt skin covers the old atlas.
+  const markingMask = atlasTexture ? createRoadMarkingMask(atlasTexture) : null;
+  if (markingMask && markPositions.length) {
+    const markingGeometry = new THREE.BufferGeometry();
+    markingGeometry.setAttribute('position', new THREE.Float32BufferAttribute(markPositions, 3));
+    markingGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(markUvs, 2));
+    markingGeometry.computeBoundingSphere();
+    const markingMaterial = new THREE.MeshBasicMaterial({
+      color: 0xe6e2d7,
+      alphaMap: markingMask,
+      transparent: true,
+      alphaTest: 0.08,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      side: THREE.DoubleSide,
+    });
+    const markings = new THREE.Mesh(markingGeometry, markingMaterial);
+    markings.name = 'Shanghai restored original road paint markings';
+    markings.renderOrder = 4;
+    markings.castShadow = false;
+    markings.receiveShadow = false;
+    group.add(markings);
+  }
+
+  group.visible = true;
   return { group, roadTriangles, concreteTriangles };
 }
