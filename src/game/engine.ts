@@ -560,7 +560,9 @@ export class ShanghaiFpsEngine {
       gltf.scene.updateMatrixWorld(true);
       // Render-only road and concrete overlays are extracted from the original atlas UVs.
       // They do not alter collision geometry, map routes, or the Classic material set.
-      const floorPass = buildShanghaiFloorOverlays(this.mapMeshes, maxAniso, !this.isSoftwareGl);
+      const firstMapMaterial = this.mapMeshes[0] ? this.remasteredMats.get(this.mapMeshes[0]) : null;
+      const sourceAtlas = firstMapMaterial instanceof THREE.MeshStandardMaterial ? firstMapMaterial.map : null;
+      const floorPass = buildShanghaiFloorOverlays(this.mapMeshes, maxAniso, !this.isSoftwareGl, sourceAtlas);
       this.floorOverlays = floorPass.group;
       this.scene.add(this.floorOverlays);
       this.collider = new MapCollider(gltf.scene);
