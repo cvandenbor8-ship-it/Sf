@@ -303,7 +303,6 @@ export function buildShanghaiFloorOverlays(
   const roadPositions: number[] = [];
   const roadUvs: number[] = [];
   const roadNormals: number[] = [];
-  const roadAtlasUvs: number[] = [];
   const markPositions: number[] = [];
   const markUvs: number[] = [];
   const concretePositions: number[] = [];
@@ -345,41 +344,75 @@ export function buildShanghaiFloorOverlays(
       normal.crossVectors(ab, ac).normalize();
       if (normal.y < 0.92) continue;
 
-      const ua = uv.getX(ia), va = uv.getY(ia);
-      const ub = uv.getX(ib), vb = uv.getY(ib);
-      const uc = uv.getX(ic), vc = uv.getY(ic);
-      const minU = Math.min(ua, ub, uc), maxU = Math.max(ua, ub, uc);
-      const minV = Math.min(va, vb, vc), maxV = Math.max(va, vb, vc);
-      const centerU = (ua + ub + uc) / 3;
-      const centerV = (va + vb + vc) / 3;
+      const vertices = [
+        { point: a.clone(), uv: new THREE.Vector2(uv.getX(ia), uv.getY(ia)) },
+        { point: b.clone(), uv: new THREE.Vector2(uv.getX(ib), uv.getY(ib)) },
+        { point: c.clone(), uv: new THREE.Vector2(uv.getX(ic), uv.getY(ic)) },
+      ];
 
-      // Road asphalt atlas island: lower-left street section of the original Shanghai atlas.
-      const isRoad = centerU >= 0.0 && centerU <= 0.29 &&
-        centerV >= 0.42 && centerV <= 0.57;
-      // The concrete atlas patch is reused by multiple slabs and raised walkways.
-      // Classify by triangle centre only; the old vertex-span cutoff omitted large floor polygons.
-      const isConcrete = centerU >= 0.42 && centerU <= 0.58 &&
-        centerV >= 0.43 && centerV <= 0.56;
-      if (!isRoad && !isConcrete) continue;
-
-      const positions = isRoad ? roadPositions : concretePositions;
-      const uvs = isRoad ? roadUvs : concreteUvs;
-      const normals = isRoad ? roadNormals : concreteNormals;
-      for (const [vertex, point] of [[ia, a], [ib, b], [ic, c]] as const) {
-        // 1 mm render-only skin over the original floor; collision and navigation stay untouched.
-        world.copy(point).addScaledVector(normal, 0.001);
-        positions.push(world.x, world.y, world.z);
-        // Real-world UV scale: one seamless tile covers about 4 metres of ground.
-        uvs.push(world.x / 4.0, world.z / 4.0);
-        normals.push(normal.x, normal.y, normal.z);
-        if (isRoad) {
-          roadAtlasUvs.push(uv.getX(vertex), uv.getY(vertex));
-          markPositions.push(world.x, world.y + 0.0002, world.z);
-          markUvs.push(uv.getX(vertex), uv.getY(vertex));
+      // Clip each map triangle to the actual road/concrete UV island.
+      // This prevents a large source triangle from painting outside its original floor patch.
+      const clip = (
+        input: typeof vertices,
+        axis: 'x' | 'y',
+        bound: number,
+        keepGreater: boolean
+      ) => {
+        const output: typeof vertices = [];
+        if (!input.length) return output;
+        const coord = (v: typeof vertices[number]) => axis === 'x' ? v.uv.x : v.uv.y;
+        for (let i = 0; i < input.length; i++) {
+          const current = input[i];
+          const next = input[(i + 1) % input.length];
+          const cv = coord(current), nv = coord(next);
+          const currentInside = keepGreater ? cv >= bound : cv <= bound;
+          const nextInside = keepGreater ? nv >= bound : nv <= bound;
+          if (currentInside) output.push(current);
+          if (currentInside !== nextInside) {
+            const t = (bound - cv) / (nv - cv);
+            output.push({
+              point: current.point.clone().lerp(next.point, t),
+              uv: current.uv.clone().lerp(next.uv, t),
+            });
+          }
         }
-      }
-      if (isRoad) roadTriangles++;
-      else concreteTriangles++;
+        return output;
+      };
+
+      const clipToRect = (rect: [number, number, number, number]) => {
+        let poly = vertices;
+        poly = clip(poly, 'x', rect[0], true);
+        poly = clip(poly, 'x', rect[1], false);
+        poly = clip(poly, 'y', rect[2], true);
+        poly = clip(poly, 'y', rect[3], false);
+        return poly;
+      };
+
+      const appendPolygon = (poly: typeof vertices, kind: SurfaceKind) => {
+        if (poly.length < 3) return;
+        const positions = kind === 'road' ? roadPositions : concretePositions;
+        const uvs = kind === 'road' ? roadUvs : concreteUvs;
+        const normals = kind === 'road' ? roadNormals : concreteNormals;
+        for (let fan = 1; fan < poly.length - 1; fan++) {
+          const triPoints = [poly[0], poly[fan], poly[fan + 1]];
+          for (const vertex of triPoints) {
+            world.copy(vertex.point).addScaledVector(normal, 0.001);
+            positions.push(world.x, world.y, world.z);
+            // 4 m world-space repeat gives the aggregate a believable real-world grain size.
+            uvs.push(world.x / 4.0, world.z / 4.0);
+            normals.push(normal.x, normal.y, normal.z);
+            if (kind === 'road') {
+              markPositions.push(world.x, world.y + 0.0002, world.z);
+              markUvs.push(vertex.uv.x, vertex.uv.y);
+            }
+          }
+          if (kind === 'road') roadTriangles++;
+          else concreteTriangles++;
+        }
+      };
+
+      appendPolygon(clipToRect([0.0, 0.29, 0.42, 0.57]), 'road');
+      appendPolygon(clipToRect([0.42, 0.58, 0.43, 0.56]), 'concrete');
     }
   }
 
