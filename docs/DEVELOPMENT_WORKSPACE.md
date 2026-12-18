@@ -14,16 +14,17 @@ Do not replace, delete, or broadly refactor existing game assets or systems with
 
 Build a faithful, playable modernization of the original Soldier Front / Special Force experience. Preserve the recognizable map layout, geometry, routes, scale, gameplay flow, and visual identity. Upgrade the presentation toward a modern AAA first-person shooter, but do not redesign the environment into an unrelated map.
 
-## Current priority: Shanghai industrial personnel doors
+## Current priority: Shanghai building windows
 
-The current task is a faithful replacement of one specific blue-grey steel personnel-door variant only.
+The immediate art/engineering focus is the windows and their integration into the existing map:
 
-1. Match the original atlas tile and exact mapped door-face positions in the Shanghai GLTF.
-2. Replace only the 17 verified faces for this variant with detailed steel door models: weathered blue-grey leaf, substantial frame, peephole, lock/lever, hinges, and overhead closer.
-3. Preserve the original map openings, dimensions, wall positions, orientations, and routes.
-4. Leave garage doors, house doors, and all other door variants untouched.
-5. Keep Classic mode's original map appearance; show replacement models only in Remastered mode.
-6. Review from street-level and overhead views before expanding to any other door style.
+1. Inspect the original Shanghai map geometry, UVs, texture atlas, and current window reconstruction code.
+2. Keep window placement aligned to the actual building openings and original facade proportions.
+3. Improve frame depth, material realism, glass reflections/transmission, dirt, weathering, interior darkness, and variation.
+4. Ensure every visible window opening is handled consistently, including ground and upper floors, small vents, barred windows, and wide factory windows.
+5. Check the result from street-level first-person views and from an overhead/map inspection view.
+6. Avoid decorative overlays or guessed window placement that does not match the underlying geometry.
+7. Keep performance appropriate for a browser-based Three.js FPS; batch static geometry/materials where practical.
 
 ## Working rules
 
@@ -56,4 +57,4 @@ npm run preview
 
 ## Next task
 
-Deploy the personnel-door replacement to the GitHub Pages preview, inspect the result in-game, and adjust only after visual review. Do not start the separate house-door variants until explicitly requested.
+Continue by inspecting the current window reconstruction implementation and the Shanghai scene-loading pipeline. Establish a repeatable visual baseline before modifying assets, then make and verify one focused window-quality improvement at a time.
