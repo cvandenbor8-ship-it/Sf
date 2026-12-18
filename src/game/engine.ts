@@ -15,6 +15,7 @@ import { buildShanghaiWindows } from './windows';
 import { createGearMaterialSet, type GearMaterialSet } from './gearTextures';
 import { MapCollider, type NavGrid } from './mapCollision';
 import { createGoldenHourSkyDome, createRealisticHarborWater } from './pbrTextures';
+import { buildShanghaiFloorOverlays } from './floorMaterials';
 import { buildSoldierRig, type SoldierRig } from './soldiers';
 import { createBulletHoleTexture, createDetailBumpTexture, createMuzzleFlashTexture } from './textures';
 import {
@@ -189,6 +190,7 @@ export class ShanghaiFpsEngine {
   private garageDoors: THREE.Group | null = null;
   private personnelDoors: THREE.Group | null = null;
   private mapWindows: THREE.Group | null = null;
+  private floorOverlays: THREE.Group | null = null;
   private collider: MapCollider | null = null;
   private navGrid: NavGrid | null = null;
   private radarMapUrl: string | null = null;
@@ -556,6 +558,11 @@ export class ShanghaiFpsEngine {
 
       this.scene.add(gltf.scene);
       gltf.scene.updateMatrixWorld(true);
+      // Render-only road and concrete overlays are extracted from the original atlas UVs.
+      // They do not alter collision geometry, map routes, or the Classic material set.
+      const floorPass = buildShanghaiFloorOverlays(this.mapMeshes, maxAniso, !this.isSoftwareGl);
+      this.floorOverlays = floorPass.group;
+      this.scene.add(this.floorOverlays);
       this.collider = new MapCollider(gltf.scene);
 
       // Register solid OBB volumes for every container & wooden crate so players/bots never clip inside
@@ -670,6 +677,7 @@ export class ShanghaiFpsEngine {
       mesh.castShadow = false;
       mesh.receiveShadow = isLit && !this.isSoftwareGl;
     }
+    if (this.floorOverlays) this.floorOverlays.visible = isLit;
     if (this.blueContainers) this.blueContainers.visible = isLit;
     if (this.woodenCrates) this.woodenCrates.visible = isLit;
     if (this.lampSystem) this.lampSystem.setVisible(isLit);
