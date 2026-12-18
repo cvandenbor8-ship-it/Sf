@@ -10,6 +10,7 @@ import { buildShanghaiBlueContainers, SHANGHAI_CONTAINERS, stripClassicContainer
 import { buildShanghaiWoodenCrates, SHANGHAI_CRATES, stripClassicCrateTriangles } from './crates';
 import { buildShanghaiLampPoles, stripClassicLampTriangles, type LampSystemHandle } from './lamps';
 import { buildShanghaiGarageDoors, stripClassicGarageDoorTriangles } from './garageDoors';
+import { buildShanghaiPersonnelDoors, stripClassicPersonnelDoorTriangles } from './personnelDoors';
 import { buildShanghaiWindows } from './windows';
 import { createGearMaterialSet, type GearMaterialSet } from './gearTextures';
 import { MapCollider, type NavGrid } from './mapCollision';
@@ -186,6 +187,7 @@ export class ShanghaiFpsEngine {
   private woodenCrates: THREE.Group | null = null;
   private lampSystem: LampSystemHandle | null = null;
   private garageDoors: THREE.Group | null = null;
+  private personnelDoors: THREE.Group | null = null;
   private mapWindows: THREE.Group | null = null;
   private collider: MapCollider | null = null;
   private navGrid: NavGrid | null = null;
@@ -570,7 +572,7 @@ export class ShanghaiFpsEngine {
         const noContainers = stripClassicContainerTriangles(mesh.geometry, mesh.matrixWorld);
         const noCrates = stripClassicCrateTriangles(noContainers, mesh.matrixWorld);
         const noLamps = stripClassicLampTriangles(noCrates, mesh.matrixWorld);
-        this.strippedGeos.set(mesh, stripClassicGarageDoorTriangles(noLamps, mesh.matrixWorld));
+        this.strippedGeos.set(mesh, stripClassicPersonnelDoorTriangles(stripClassicGarageDoorTriangles(noLamps, mesh.matrixWorld)));
       }
       this.blueContainers = buildShanghaiBlueContainers(maxAniso, !this.isSoftwareGl);
       this.scene.add(this.blueContainers);
@@ -580,6 +582,8 @@ export class ShanghaiFpsEngine {
       this.scene.add(this.lampSystem.group);
       this.garageDoors = buildShanghaiGarageDoors(maxAniso, !this.isSoftwareGl);
       this.scene.add(this.garageDoors);
+      this.personnelDoors = buildShanghaiPersonnelDoors(maxAniso, !this.isSoftwareGl);
+      this.scene.add(this.personnelDoors);
       this.mapWindows = buildShanghaiWindows(this.mapMeshes, maxAniso, !this.isSoftwareGl);
       this.scene.add(this.mapWindows);
 
@@ -659,6 +663,7 @@ export class ShanghaiFpsEngine {
     if (this.woodenCrates) this.woodenCrates.visible = isLit;
     if (this.lampSystem) this.lampSystem.setVisible(isLit);
     if (this.garageDoors) this.garageDoors.visible = isLit;
+    if (this.personnelDoors) this.personnelDoors.visible = isLit;
     if (this.mapWindows) this.mapWindows.visible = isLit;
     if (isLit) {
       // Remastered keeps the warm harbor sunset, but uses Classic-like sky fill
