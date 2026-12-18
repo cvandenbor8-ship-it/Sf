@@ -252,8 +252,11 @@ function addDoor(root: THREE.Group, spec: PersonnelDoorSpec, materials: {
   root.add(door);
 
   const w = spec.width, h = spec.height;
-  const frame = 0.12; // wider industrial frame; narrows the leaf without moving the opening
-  const leafW = w - frame * 2.1;
+  // These openings were making the single personnel leaf look like a double-width door.
+  // Keep the original opening/placement, but use a believable single-leaf proportion
+  // with a broad, substantial steel surround.
+  const leafW = w * 0.68;
+  const frame = (w - leafW) * 0.5;
   const leafH = h - frame * 2.0;
   const face = 1;
 
