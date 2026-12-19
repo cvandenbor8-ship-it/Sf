@@ -15,7 +15,6 @@ import { buildShanghaiRoads, stripClassicRoadTriangles } from './roads';
 import { buildShanghaiFloors, stripClassicFloorTriangles } from './floors';
 import { buildShanghaiVehicles, stripClassicVehicleTriangles } from './vehicles';
 import { buildShanghaiWindows } from './windows';
-import { buildShanghaiTargetWalls, stripClassicShanghaiTargetWallTriangles } from './walls';
 import { createGearMaterialSet, type GearMaterialSet } from './gearTextures';
 import { MapCollider, type NavGrid } from './mapCollision';
 import { createGoldenHourSkyDome, createRealisticHarborWater } from './pbrTextures';
@@ -632,8 +631,7 @@ export class ShanghaiFpsEngine {
         const noPersonnel = stripClassicPersonnelDoorTriangles(noGarage, mesh.matrixWorld);
         const noRoads = stripClassicRoadTriangles(noPersonnel);
         const noFloors = stripClassicFloorTriangles(noRoads, mesh.matrixWorld);
-        const noVehicles = stripClassicVehicleTriangles(noFloors, mesh.matrixWorld);
-        this.strippedGeos.set(mesh, stripClassicShanghaiTargetWallTriangles(noVehicles, mesh.matrixWorld));
+        this.strippedGeos.set(mesh, stripClassicVehicleTriangles(noFloors, mesh.matrixWorld));
       }
       this.blueContainers = buildShanghaiBlueContainers(maxAniso, !this.isSoftwareGl);
       this.scene.add(this.blueContainers);
@@ -652,7 +650,6 @@ export class ShanghaiFpsEngine {
       this.vehicles = buildShanghaiVehicles(maxAniso, !this.isSoftwareGl);
       this.scene.add(this.vehicles);
       this.mapWindows = buildShanghaiWindows(this.mapMeshes, maxAniso, !this.isSoftwareGl);
-      this.scene.add(buildShanghaiTargetWalls(this.mapMeshes, maxAniso, !this.isSoftwareGl));
       this.scene.add(this.mapWindows);
 
       const radar = this.collider.bakeRadarTexture();
