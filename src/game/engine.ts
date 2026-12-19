@@ -564,7 +564,7 @@ export class ShanghaiFpsEngine {
 
     try {
       const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
-        loader.load('/models/shanghai/scene.gltf', resolve, undefined, reject);
+        loader.load(`${import.meta.env.BASE_URL}models/shanghai/scene.gltf`, resolve, undefined, reject);
       });
 
       this.loadStatus = 'Building collision grid & deploying operators...';
