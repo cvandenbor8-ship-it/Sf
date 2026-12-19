@@ -721,47 +721,74 @@ export function createRealisticHarborWater(): {
       uniform vec3 uSunDir;
       varying vec3 vWorldPos;
 
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
       float wave(vec2 p, float t) {
-        float w = sin(p.x * 1.2 + t * 1.4) * cos(p.y * 0.9 - t * 1.1);
-        w += 0.5 * sin(p.x * 2.7 - p.y * 1.8 + t * 2.1);
-        w += 0.25 * cos(p.x * 5.2 + p.y * 4.4 - t * 2.7);
+        mat2 r1 = mat2(0.80, -0.60, 0.60, 0.80);
+        mat2 r2 = mat2(0.36, 0.93, -0.93, 0.36);
+        float w = 0.0;
+        vec2 q = p * 0.42;
+        w += vnoise(q + vec2(t * 0.24, -t * 0.16)) * 0.50;
+        q = r1 * q * 1.95 + vec2(-t * 0.32, t * 0.22);
+        w += vnoise(q) * 0.28;
+        q = r2 * q * 2.15 + vec2(t * 0.45, t * 0.28);
+        w += vnoise(q) * 0.14;
+        q = r1 * q * 2.1 + vec2(-t * 0.52, -t * 0.31);
+        w += vnoise(q) * 0.08;
         return w;
       }
 
       void main() {
-        vec2 p = vWorldPos.xz * 0.28;
-        float eps = 0.12;
+        float dist = length(vWorldPos.xz);
+        // Smoothly damp fine ripple contrast with distance to prevent horizon aliasing!
+        float distAtten = 1.0 / (1.0 + dist * 0.018);
+        vec2 p = vWorldPos.xz * 0.52;
+        float eps = 0.18;
         float h0 = wave(p, uTime);
         float hx = wave(p + vec2(eps, 0.0), uTime);
         float hz = wave(p + vec2(0.0, eps), uTime);
-        vec3 N = normalize(vec3((h0 - hx) * 1.35, 1.0, (h0 - hz) * 1.35));
+        vec3 N = normalize(vec3((h0 - hx) * 1.45 * distAtten, 1.0, (h0 - hz) * 1.45 * distAtten));
 
         vec3 V = normalize(cameraPosition - vWorldPos);
         vec3 R = reflect(-V, N);
         vec3 L = normalize(uSunDir);
 
-        // Fresnel effect: dark deep water looking straight down, bright golden sky at grazing angles
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.6);
-        fresnel = clamp(fresnel * 0.92 + 0.08, 0.0, 1.0);
+        // Fresnel effect: deep dark harbor blue-teal down, warm golden overcast sky at grazing angles
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+        fresnel = clamp(fresnel * 0.85 + 0.08, 0.0, 1.0);
 
-        vec3 deepWater = vec3(0.04, 0.07, 0.09);
-        vec3 skyRefl = mix(vec3(0.86, 0.72, 0.53), vec3(0.24, 0.30, 0.37), clamp(R.y * 2.0, 0.0, 1.0));
+        vec3 deepWater = vec3(0.045, 0.075, 0.095);
+        vec3 skyRefl = mix(vec3(0.76, 0.62, 0.46), vec3(0.24, 0.30, 0.36), clamp(R.y * 2.2, 0.0, 1.0));
         vec3 col = mix(deepWater, skyRefl, fresnel);
 
-        // Golden sunset specular sun path shimmering across ripples
+        // Soft golden sunset sun glint sparkling across organic wind ripples
         vec3 H = normalize(L + V);
-        float spec = pow(max(dot(N, H), 0.0), 190.0) * 2.8;
-        float broadGlow = pow(max(dot(N, H), 0.0), 18.0) * 0.38;
-        col += vec3(1.0, 0.85, 0.56) * (spec + broadGlow);
+        float spec = pow(max(dot(N, H), 0.0), 220.0) * 1.85 * (0.4 + 0.6 * distAtten);
+        float broadGlow = pow(max(dot(N, H), 0.0), 20.0) * 0.28;
+        col += vec3(1.0, 0.84, 0.58) * (spec + broadGlow);
 
-        // Subtle dark ambient shadow ring near the eastern submarine hull & pier
-        float subDist = length((vWorldPos.xz - vec2(44.0, -4.0)) * vec2(0.11, 0.045));
-        col *= mix(0.42, 1.0, smoothstep(0.65, 1.45, subDist));
+        // Subtle dark ambient shadow ring near the northern submarine hull
+        float subDist = length((vWorldPos.xz - vec2(-7.6, -79.3)) * vec2(0.085, 0.025));
+        col *= mix(0.55, 1.0, smoothstep(0.55, 1.35, subDist));
 
         // Seamless horizon haze blend
-        float dist = length(vWorldPos.xz);
-        float fogF = smoothstep(95.0, 340.0, dist);
-        col = mix(col, vec3(0.84, 0.71, 0.56), fogF * 0.85);
+        float fogF = smoothstep(85.0, 290.0, dist);
+        col = mix(col, vec3(0.81, 0.68, 0.53), fogF * 0.90);
         gl_FragColor = vec4(col, 1.0);
       }
     `,

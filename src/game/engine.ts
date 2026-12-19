@@ -10,6 +10,10 @@ import { buildShanghaiBlueContainers, SHANGHAI_CONTAINERS, stripClassicContainer
 import { buildShanghaiWoodenCrates, SHANGHAI_CRATES, stripClassicCrateTriangles } from './crates';
 import { buildShanghaiLampPoles, stripClassicLampTriangles, type LampSystemHandle } from './lamps';
 import { buildShanghaiGarageDoors, stripClassicGarageDoorTriangles } from './garageDoors';
+import { buildShanghaiPersonnelDoors, stripClassicPersonnelDoorTriangles } from './personnelDoors';
+import { buildShanghaiRoads, stripClassicRoadTriangles } from './roads';
+import { buildShanghaiFloors, stripClassicFloorTriangles } from './floors';
+import { buildShanghaiVehicles, stripClassicVehicleTriangles } from './vehicles';
 import { buildShanghaiWindows } from './windows';
 import { createGearMaterialSet, type GearMaterialSet } from './gearTextures';
 import { MapCollider, type NavGrid } from './mapCollision';
@@ -187,6 +191,10 @@ export class ShanghaiFpsEngine {
   private woodenCrates: THREE.Group | null = null;
   private lampSystem: LampSystemHandle | null = null;
   private garageDoors: THREE.Group | null = null;
+  private personnelDoors: THREE.Group | null = null;
+  private roads: THREE.Group | null = null;
+  private floors: THREE.Group | null = null;
+  private vehicles: THREE.Group | null = null;
   private mapWindows: THREE.Group | null = null;
   private collider: MapCollider | null = null;
   private navGrid: NavGrid | null = null;
@@ -336,8 +344,9 @@ export class ShanghaiFpsEngine {
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
     });
+    const pixelRatio = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
+    this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
@@ -348,7 +357,7 @@ export class ShanghaiFpsEngine {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xcfb591);
-    this.scene.fog = new THREE.FogExp2(0xd0b896, 0.0065);
+    this.scene.fog = new THREE.FogExp2(0xd0b896, 0.0036);
 
     this.camera = new THREE.PerspectiveCamera(74, width / height, 0.12, 650);
     this.camera.rotation.order = 'YXZ';
@@ -445,11 +454,21 @@ export class ShanghaiFpsEngine {
     this.dustMotes = new THREE.Points(moteGeo, moteMat);
     this.scene.add(this.dustMotes);
 
-    // Cinematic hardware-only Bloom post-processing (muzzle flash, tracers, visors, sun glint)
+    // Cinematic hardware-only multisampled Bloom (crisp MSAA edges + zero haze on sunlit walls/roads)
     if (!this.isSoftwareGl) {
-      const composer = new EffectComposer(this.renderer);
+      const renderTarget = new THREE.WebGLRenderTarget(
+        Math.max(1, Math.floor(width * pixelRatio)),
+        Math.max(1, Math.floor(height * pixelRatio)),
+        {
+          type: THREE.HalfFloatType,
+          samples: this.renderer.capabilities.isWebGL2 ? 4 : 0,
+        }
+      );
+      const composer = new EffectComposer(this.renderer, renderTarget);
+      composer.setPixelRatio(pixelRatio);
+      composer.setSize(width, height);
       composer.addPass(new RenderPass(this.scene, this.camera));
-      const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.24, 0.34, 0.9);
+      const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.16, 0.22, 1.18);
       composer.addPass(bloomPass);
       composer.addPass(new OutputPass());
       this.composer = composer;
@@ -461,6 +480,7 @@ export class ShanghaiFpsEngine {
     this.flashTexture = createMuzzleFlashTexture();
     this.holeTexture = createBulletHoleTexture();
     this.bumpTexture = createDetailBumpTexture(maxAniso);
+    this.bumpTexture.anisotropy = Math.min(16, maxAniso);
 
     // Shared VFX assets
     this.decalGeo = new THREE.PlaneGeometry(0.24, 0.24);
@@ -557,6 +577,8 @@ export class ShanghaiFpsEngine {
         const mapTex = origMat && 'map' in origMat ? (origMat as THREE.MeshBasicMaterial).map : null;
         if (mapTex) {
           mapTex.colorSpace = THREE.SRGBColorSpace;
+          mapTex.minFilter = THREE.LinearMipmapLinearFilter;
+          mapTex.magFilter = THREE.LinearFilter;
           mapTex.anisotropy = Math.min(16, maxAniso);
           mapTex.needsUpdate = true;
         }
@@ -599,13 +621,17 @@ export class ShanghaiFpsEngine {
         this.collider.addSolidBox(cr.cx, cr.cz, cr.minY, cr.minY + cr.size * 1.006, hs, hs, cr.rotY);
       }
 
-      // Build stripped visual geometry (removes ONLY old flat container, crate, lamp & garage door triangles while keeping physics untouched!)
+      // Build stripped visual geometry (removes ONLY replaced prop triangles while keeping physics untouched!)
       for (const mesh of this.mapMeshes) {
         this.originalGeos.set(mesh, mesh.geometry);
         const noContainers = stripClassicContainerTriangles(mesh.geometry, mesh.matrixWorld);
         const noCrates = stripClassicCrateTriangles(noContainers, mesh.matrixWorld);
         const noLamps = stripClassicLampTriangles(noCrates, mesh.matrixWorld);
-        this.strippedGeos.set(mesh, stripClassicGarageDoorTriangles(noLamps, mesh.matrixWorld));
+        const noGarage = stripClassicGarageDoorTriangles(noLamps, mesh.matrixWorld);
+        const noPersonnel = stripClassicPersonnelDoorTriangles(noGarage, mesh.matrixWorld);
+        const noRoads = stripClassicRoadTriangles(noPersonnel);
+        const noFloors = stripClassicFloorTriangles(noRoads, mesh.matrixWorld);
+        this.strippedGeos.set(mesh, stripClassicVehicleTriangles(noFloors, mesh.matrixWorld));
       }
       this.blueContainers = buildShanghaiBlueContainers(maxAniso, !this.isSoftwareGl);
       this.scene.add(this.blueContainers);
@@ -615,6 +641,14 @@ export class ShanghaiFpsEngine {
       this.scene.add(this.lampSystem.group);
       this.garageDoors = buildShanghaiGarageDoors(maxAniso, !this.isSoftwareGl);
       this.scene.add(this.garageDoors);
+      this.personnelDoors = buildShanghaiPersonnelDoors(maxAniso, !this.isSoftwareGl);
+      this.scene.add(this.personnelDoors);
+      this.roads = buildShanghaiRoads(this.mapMeshes, maxAniso, !this.isSoftwareGl);
+      this.scene.add(this.roads);
+      this.floors = buildShanghaiFloors(this.mapMeshes, maxAniso, !this.isSoftwareGl);
+      this.scene.add(this.floors);
+      this.vehicles = buildShanghaiVehicles(maxAniso, !this.isSoftwareGl);
+      this.scene.add(this.vehicles);
       this.mapWindows = buildShanghaiWindows(this.mapMeshes, maxAniso, !this.isSoftwareGl);
       this.scene.add(this.mapWindows);
 
@@ -694,9 +728,13 @@ export class ShanghaiFpsEngine {
     if (this.woodenCrates) this.woodenCrates.visible = isLit;
     if (this.lampSystem) this.lampSystem.setVisible(isLit);
     if (this.garageDoors) this.garageDoors.visible = isLit;
+    if (this.personnelDoors) this.personnelDoors.visible = isLit;
+    if (this.roads) this.roads.visible = isLit;
+    if (this.floors) this.floors.visible = isLit;
+    if (this.vehicles) this.vehicles.visible = isLit;
     if (this.mapWindows) this.mapWindows.visible = isLit;
     if (isLit) {
-      this.scene.fog = new THREE.FogExp2(0xd0b896, 0.0065);
+      this.scene.fog = new THREE.FogExp2(0xd0b896, 0.0036);
       this.scene.background = new THREE.Color(0xcfb591);
       this.hemiLight.intensity = 0.92;
       this.sunLight.intensity = 2.25;
@@ -1013,8 +1051,13 @@ export class ShanghaiFpsEngine {
     this.camera.updateProjectionMatrix();
     this.weaponCamera.aspect = w / h;
     this.weaponCamera.updateProjectionMatrix();
+    const dpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
-    if (this.composer) this.composer.setSize(w, h);
+    if (this.composer) {
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(w, h);
+    }
   }
 
   private scheduleNextFrame() {
