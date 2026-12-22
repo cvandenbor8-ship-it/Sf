@@ -21,19 +21,23 @@ import { batchStaticOpaqueGroup } from './staticBatch';
 import { buildSoldierRig, type SoldierRig } from './soldiers';
 import { createBulletHoleTexture, createDetailBumpTexture, createMuzzleFlashTexture } from './textures';
 import {
-  WEAPON_ORDER,
+  DEFAULT_LOADOUT,
   WEAPONS,
+  getLoadoutSlots,
+  getSlotWeaponId,
   type GameMode,
   type GraphicsMode,
   type HudSnapshot,
   type KillFeedItem,
+  type LoadoutState,
   type MatchPhase,
   type RadarBlip,
   type ScoreRow,
   type Team,
   type WeaponId,
+  type WeaponSlot,
 } from './types';
-import { buildWeaponViewModels, type WeaponViewModel } from './weapons';
+import { buildSingleWeaponViewModel, type WeaponViewModel } from './weapons';
 
 // Reusable math helpers (zero per-frame allocations)
 const _vecA = new THREE.Vector3();
@@ -71,6 +75,41 @@ interface BotEntity {
   stuckTimer: number;
   lastPos: THREE.Vector3;
   reactionTimer: number;
+  velX: number;
+  velZ: number;
+  state: 'patrol' | 'strafe_burst' | 'jiggle_peek' | 'crouch_fire' | 'retreat' | 'evade' | 'blinded';
+  stateTimer: number;
+  crouchBlend: number;
+  blindTimer: number;
+  burstLeft: number;
+  burstPause: number;
+  weaponId: string;
+}
+
+interface ThrownGrenade {
+  mesh: THREE.Mesh;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  fuse: number;
+  kind: 'frag' | 'rgd5' | 'pineapple' | 'gas' | 'smoke' | 'flash';
+  radius: number;
+  damage: number;
+  ownerTeam: Team;
+  ownerName: string;
+  weaponName: string;
+}
+
+interface HazardCloud {
+  group: THREE.Group;
+  pos: THREE.Vector3;
+  radius: number;
+  life: number;
+  maxLife: number;
+  kind: 'gas' | 'smoke';
+  tickAccum: number;
+  ownerTeam: Team;
+  ownerName: string;
+  weaponName: string;
 }
 
 interface Tracer {
@@ -211,8 +250,12 @@ export class ShanghaiFpsEngine {
   private flashTexture: THREE.CanvasTexture;
   private holeTexture: THREE.CanvasTexture;
   private bumpTexture: THREE.CanvasTexture;
-  private viewModels: Record<WeaponId, WeaponViewModel>;
+  private viewModels = new Map<string, WeaponViewModel>();
   private weaponHolder: THREE.Group;
+  private grenadeGeo: THREE.SphereGeometry;
+  private cloudPuffGeo: THREE.SphereGeometry;
+  private grenades: ThrownGrenade[] = [];
+  private clouds: HazardCloud[] = [];
 
   // VFX pools
   private tracers: Tracer[] = [];
@@ -259,7 +302,9 @@ export class ShanghaiFpsEngine {
   private camRoll = 0;
   private landDip = 0;
   private grounded = true;
+  private coyoteTimer = 0;
   private crouched = false;
+  private sprinting = false;
   private hp = 100;
   private ap = 50;
   private playerAlive = true;
@@ -273,15 +318,12 @@ export class ShanghaiFpsEngine {
   private mobileMoveY = 0;
   private mobileJumpQueued = false;
 
-  // Weapon state
-  private currentWeapon: WeaponId = 'm4a1';
-  private previousWeapon: WeaponId = 'm92f';
-  private weaponStates: Record<WeaponId, WeaponState> = {
-    m4a1: { ammo: 30, reserve: 90 },
-    ak74: { ammo: 30, reserve: 90 },
-    psg1: { ammo: 5, reserve: 25 },
-    m92f: { ammo: 15, reserve: 60 },
-  };
+  // 5-Slot Loadout & Weapon State (Golden UZI featured in Primary Slot 1!)
+  private loadout: LoadoutState = { ...DEFAULT_LOADOUT };
+  private activeSlot: WeaponSlot = 1;
+  private previousSlot: WeaponSlot = 2;
+  private currentWeapon: WeaponId = DEFAULT_LOADOUT.primary;
+  private weaponStates = new Map<string, WeaponState>();
   private fireCooldown = 0;
   private reloadTimer = 0;
   private equipTimer = 0;
@@ -290,20 +332,29 @@ export class ShanghaiFpsEngine {
   private recoilKickZ = 0;
   private recoilKickPitch = 0;
   private boltOffset = 0;
+  private leftBoltOffset = 0;
+  private dualSide: 0 | 1 = 0;
+  private barrelSpinVel = 0;
+  private meleeSwingTimer = 0;
+  private meleeSwingHeavy = false;
+  private meleeSwingDur = 0.28;
   private swayX = 0;
   private swayY = 0;
   private muzzleFlashTimer = 0;
+  private leftMuzzleFlashTimer = 0;
   private fireHeld = false;
   private fireJustPressed = false;
   private currentFov = 74;
 
-  // Feedback
+  // Feedback & Status Effects
   private hitmarkerType: 'none' | 'hit' | 'headshot' | 'kill' = 'none';
   private hitmarkerTimer = 0;
   private damageFlash = 0;
   private damageAngle: number | null = null;
   private damageAngleTimer = 0;
   private screenShake = 0;
+  private flashAlpha = 0;
+  private gasAlpha = 0;
 
   // Bots
   private bots: BotEntity[] = [];
@@ -491,16 +542,15 @@ export class ShanghaiFpsEngine {
     this.casingGeo = new THREE.CylinderGeometry(0.0055, 0.0055, 0.028, 6);
     this.casingGeo.rotateZ(Math.PI / 2);
 
-    // Build upgraded contoured PBR weapons
+    // Lazy archetype-driven PBR viewmodels + shared throwable/cloud geometries
+    this.grenadeGeo = new THREE.SphereGeometry(0.11, 10, 8);
+    this.cloudPuffGeo = new THREE.SphereGeometry(1.15, 8, 7);
     this.weaponHolder = new THREE.Group();
     this.weaponScene.add(this.weaponHolder);
-    this.viewModels = buildWeaponViewModels(this.flashTexture, this.gear);
-    for (const id of WEAPON_ORDER) {
-      const vm = this.viewModels[id];
-      vm.group.position.copy(vm.basePos);
-      vm.group.visible = id === this.currentWeapon;
-      this.weaponHolder.add(vm.group);
-    }
+    this.resetLoadoutAmmo();
+    const initialVm = this.getOrBuildViewModel(this.currentWeapon);
+    initialVm.group.position.copy(initialVm.basePos);
+    initialVm.group.visible = true;
 
     // Bind events
     this.keyDownHandler = (e) => this.onKeyDown(e);
@@ -555,6 +605,7 @@ export class ShanghaiFpsEngine {
       const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
         loader.load('/models/shanghai/scene.gltf', resolve, undefined, reject);
       });
+      if (this.disposed) return;
 
       this.loadStatus = 'Building collision grid & deploying operators...';
       this.loadProgress = 95;
@@ -824,6 +875,14 @@ export class ShanghaiFpsEngine {
   public triggerMobileScope() {
     if (this.phase !== 'playing') return;
     const spec = WEAPONS[this.currentWeapon];
+    if (spec.category === 'melee') {
+      this.performMeleeAttack(true);
+      return;
+    }
+    if (spec.category === 'lethal' || spec.category === 'tactical') {
+      this.throwActiveGrenade(true);
+      return;
+    }
     if (spec.hasScope) this.scopeStage = ((this.scopeStage + 1) % 3) as 0 | 1 | 2;
     else this.scopeStage = this.scopeStage === 0 ? 1 : 0;
     soundEngine.playScopeClick();
@@ -831,8 +890,90 @@ export class ShanghaiFpsEngine {
   public triggerMobileReload() {
     this.startReload();
   }
+  public getLoadout(): LoadoutState {
+    return { ...this.loadout };
+  }
+  public setLoadout(next: LoadoutState) {
+    this.loadout = { ...next };
+    this.resetLoadoutAmmo();
+    const targetId = getSlotWeaponId(this.loadout, this.activeSlot);
+    this.switchWeapon(targetId, false);
+    this.emitHud();
+  }
+  public switchToSlot(slot: WeaponSlot) {
+    if (slot === this.activeSlot) return;
+    this.previousSlot = this.activeSlot;
+    this.activeSlot = slot;
+    this.switchWeapon(getSlotWeaponId(this.loadout, slot));
+    this.emitHud();
+  }
   public switchWeaponById(id: WeaponId) {
+    const spec = WEAPONS[id];
+    if (!spec) return;
+    if (getSlotWeaponId(this.loadout, spec.slot) !== id) {
+      const copy = { ...this.loadout };
+      if (spec.slot === 1) copy.primary = id;
+      else if (spec.slot === 2) copy.secondary = id;
+      else if (spec.slot === 3) copy.melee = id;
+      else if (spec.slot === 4) copy.lethal = id;
+      else copy.tactical = id;
+      this.loadout = copy;
+      this.resetLoadoutAmmo();
+    }
+    this.activeSlot = spec.slot;
     this.switchWeapon(id);
+    this.emitHud();
+  }
+  public triggerQuickThrow() {
+    if (this.phase !== 'playing' || !this.playerAlive) return;
+    const lethalWs = this.getWeaponState(this.loadout.lethal);
+    const tacWs = this.getWeaponState(this.loadout.tactical);
+    if (lethalWs.ammo + lethalWs.reserve > 0) {
+      const prev = this.activeSlot;
+      this.activeSlot = 4;
+      this.currentWeapon = this.loadout.lethal;
+      this.throwActiveGrenade(false);
+      this.activeSlot = prev;
+      this.currentWeapon = getSlotWeaponId(this.loadout, prev);
+    } else if (tacWs.ammo + tacWs.reserve > 0) {
+      const prev = this.activeSlot;
+      this.activeSlot = 5;
+      this.currentWeapon = this.loadout.tactical;
+      this.throwActiveGrenade(false);
+      this.activeSlot = prev;
+      this.currentWeapon = getSlotWeaponId(this.loadout, prev);
+    }
+    this.emitHud();
+  }
+
+  private getOrBuildViewModel(id: string): WeaponViewModel {
+    const existing = this.viewModels.get(id);
+    if (existing) return existing;
+    const spec = WEAPONS[id] ?? WEAPONS.golden_uzi;
+    const vm = buildSingleWeaponViewModel(spec, this.flashTexture, this.gear);
+    vm.group.position.copy(vm.basePos);
+    vm.group.visible = false;
+    this.weaponHolder.add(vm.group);
+    this.viewModels.set(id, vm);
+    return vm;
+  }
+
+  private getWeaponState(id: string): WeaponState {
+    let ws = this.weaponStates.get(id);
+    if (!ws) {
+      const spec = WEAPONS[id] ?? WEAPONS.golden_uzi;
+      ws = { ammo: spec.magSize, reserve: spec.reserveMax };
+      this.weaponStates.set(id, ws);
+    }
+    return ws;
+  }
+
+  private resetLoadoutAmmo() {
+    for (const s of getLoadoutSlots(this.loadout)) {
+      const spec = WEAPONS[s.id];
+      if (!spec) continue;
+      this.weaponStates.set(s.id, { ammo: spec.magSize, reserve: spec.reserveMax });
+    }
   }
 
   private spawnBots() {
@@ -842,11 +983,15 @@ export class ShanghaiFpsEngine {
     const allyCount = this.mode === 'tdm' ? 3 : 0;
     const enemyCount = 4;
 
+    const alphaPool = ['m4a1', 'hk416', 'mp5', 'scar_h', 'psg1'];
+    const bravoPool = ['ak74', 'ak103', 'uzi', 'p90', 'svd', 'spas12'];
+
     const addBot = (team: Team, idx: number, spawn: THREE.Vector3) => {
       const rig = buildSoldierRig(team, this.flashTexture, this.gear);
       rig.root.position.copy(spawn);
       this.scene.add(rig.root);
       const wpIdx = (idx * 3 + (team === 'alpha' ? 2 : 5)) % this.waypoints.length;
+      const pool = team === 'alpha' ? alphaPool : bravoPool;
       const bot: BotEntity = {
         id: `${team}-${idx + 1}`,
         name: `${team.toUpperCase()}-${idx + 1}`,
@@ -864,7 +1009,7 @@ export class ShanghaiFpsEngine {
         path: [],
         pathIdx: 0,
         strafeDir: Math.random() > 0.5 ? 1 : -1,
-        strafeTimer: 1.4,
+        strafeTimer: 1.1,
         fireCooldown: 0.4 + Math.random() * 0.5,
         muzzleFlashTimer: 0,
         hitFlashTimer: 0,
@@ -874,6 +1019,15 @@ export class ShanghaiFpsEngine {
         stuckTimer: 0,
         lastPos: spawn.clone(),
         reactionTimer: 0.35,
+        velX: 0,
+        velZ: 0,
+        state: 'patrol',
+        stateTimer: 1.0,
+        crouchBlend: 0,
+        blindTimer: 0,
+        burstLeft: 3,
+        burstPause: 0,
+        weaponId: pool[idx % pool.length],
       };
       this.assignBotPath(bot, wpIdx);
       this.bots.push(bot);
@@ -919,13 +1073,14 @@ export class ShanghaiFpsEngine {
     this.playerKills = 0;
     this.playerDeaths = 0;
 
-    for (const id of WEAPON_ORDER) {
-      this.weaponStates[id] = { ammo: WEAPONS[id].magSize, reserve: WEAPONS[id].reserveMax };
-    }
-    this.switchWeapon('m4a1', true);
+    this.resetLoadoutAmmo();
+    this.activeSlot = 1;
+    this.previousSlot = 2;
+    this.switchWeapon(this.loadout.primary, true);
     this.respawnPlayer();
     this.spawnBots();
     this.clearDecals();
+    this.clearThrowables();
 
     this.phase = 'playing';
     if (!this.mobileActive) this.requestPointerLock();
@@ -958,8 +1113,12 @@ export class ShanghaiFpsEngine {
   }
 
   private requestPointerLock() {
+    if (this.disposed || !this.renderer.domElement.isConnected) return;
     try {
-      this.renderer.domElement.requestPointerLock?.();
+      const maybePromise = this.renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {});
+      }
     } catch {
       // Ignore in restricted frames
     }
@@ -979,13 +1138,17 @@ export class ShanghaiFpsEngine {
     this.playerAlive = true;
     this.playerRespawnTimer = 0;
     this.crouched = false;
+    this.sprinting = false;
     this.grounded = true;
+    this.coyoteTimer = 0.12;
     this.scopeStage = 0;
     this.reloadTimer = 0;
     this.spreadBloom = 0;
     this.damageFlash = 0;
     this.damageAngle = null;
-    this.weaponStates[this.currentWeapon].ammo = WEAPONS[this.currentWeapon].magSize;
+    this.flashAlpha = 0;
+    this.gasAlpha = 0;
+    this.resetLoadoutAmmo();
   }
 
   private clearDecals() {
@@ -993,12 +1156,17 @@ export class ShanghaiFpsEngine {
     this.decals = [];
   }
 
+  private clearThrowables() {
+    for (const gr of this.grenades) this.scene.remove(gr.mesh);
+    this.grenades = [];
+    for (const c of this.clouds) this.scene.remove(c.group);
+    this.clouds = [];
+  }
+
   private switchWeapon(id: WeaponId, silent = false) {
+    if (!WEAPONS[id]) return;
     if (id === this.currentWeapon && !silent) return;
-    if (!silent) {
-      this.previousWeapon = this.currentWeapon;
-      soundEngine.playEquip();
-    }
+    if (!silent) soundEngine.playEquip();
     this.currentWeapon = id;
     this.reloadTimer = 0;
     this.scopeStage = 0;
@@ -1006,20 +1174,30 @@ export class ShanghaiFpsEngine {
     this.recoilKickZ = 0;
     this.recoilKickPitch = 0;
     this.boltOffset = 0;
+    this.leftBoltOffset = 0;
+    this.meleeSwingTimer = 0;
     this.spreadBloom *= 0.35;
 
-    for (const wid of WEAPON_ORDER) {
-      const vm = this.viewModels[wid];
+    const targetVm = this.getOrBuildViewModel(id);
+    for (const [wid, vm] of this.viewModels) {
       vm.group.visible = wid === id;
       vm.mag.position.copy(vm.magRestPos);
       vm.bolt.position.z = vm.boltRestZ;
+      if (vm.leftBolt && vm.leftBoltRestZ !== undefined) vm.leftBolt.position.z = vm.leftBoltRestZ;
+      if (vm.swingPivot) {
+        vm.swingPivot.rotation.set(0, 0, 0);
+        vm.swingPivot.position.set(0, 0, 0);
+      }
       (vm.muzzleFlash.material as THREE.SpriteMaterial).opacity = 0;
+      if (vm.leftMuzzleFlash) (vm.leftMuzzleFlash.material as THREE.SpriteMaterial).opacity = 0;
     }
+    targetVm.group.visible = true;
   }
 
   private startReload() {
     const spec = WEAPONS[this.currentWeapon];
-    const ws = this.weaponStates[this.currentWeapon];
+    if (spec.category === 'melee' || spec.category === 'lethal' || spec.category === 'tactical') return;
+    const ws = this.getWeaponState(this.currentWeapon);
     if (this.reloadTimer > 0 || ws.ammo >= spec.magSize || ws.reserve <= 0) return;
     this.scopeStage = 0;
     this.reloadTimer = spec.reloadTime;
@@ -1027,17 +1205,21 @@ export class ShanghaiFpsEngine {
   }
 
   private onKeyDown(e: KeyboardEvent) {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) {
       e.preventDefault();
     }
     this.keys[e.code] = true;
     if (this.phase !== 'playing') return;
 
-    if (e.code === 'Digit1') this.switchWeapon('m4a1');
-    else if (e.code === 'Digit2') this.switchWeapon('ak74');
-    else if (e.code === 'Digit3') this.switchWeapon('psg1');
-    else if (e.code === 'Digit4') this.switchWeapon('m92f');
-    else if (e.code === 'KeyQ') this.switchWeapon(this.previousWeapon);
+    if (e.code === 'Digit1') this.switchToSlot(1);
+    else if (e.code === 'Digit2') this.switchToSlot(2);
+    else if (e.code === 'Digit3') this.switchToSlot(3);
+    else if (e.code === 'Digit4') this.switchToSlot(4);
+    else if (e.code === 'Digit5') this.switchToSlot(5);
+    else if (e.code === 'KeyQ') this.switchToSlot(this.previousSlot);
+    else if (e.code === 'KeyG') this.triggerQuickThrow();
     else if (e.code === 'KeyR') this.startReload();
     else if (e.code === 'KeyC') this.crouched = !this.crouched;
   }
@@ -1080,8 +1262,10 @@ export class ShanghaiFpsEngine {
 
   private onWheel(e: WheelEvent) {
     if (this.phase !== 'playing') return;
-    const idx = WEAPON_ORDER.indexOf(this.currentWeapon);
-    this.switchWeapon(WEAPON_ORDER[(idx + (e.deltaY > 0 ? 1 : -1) + WEAPON_ORDER.length) % WEAPON_ORDER.length]);
+    const slots: WeaponSlot[] = [1, 2, 3, 4, 5];
+    const idx = slots.indexOf(this.activeSlot);
+    const next = slots[(idx + (e.deltaY > 0 ? 1 : -1) + slots.length) % slots.length];
+    this.switchToSlot(next);
   }
 
   private onResize() {
@@ -1144,8 +1328,7 @@ export class ShanghaiFpsEngine {
       this.updatePlayer(dt);
       this.updateWeapon(dt);
       this.updateBots(dt);
-      // Directional sun shadow map stays baked for the static world (bots already have grounded AO contact shadows),
-      // eliminating periodic full-scene shadow re-render spikes during gameplay.
+      this.updateThrowables(dt);
     }
 
     this.updateVfx(dt);
@@ -1155,6 +1338,8 @@ export class ShanghaiFpsEngine {
       if (this.hitmarkerTimer <= 0) this.hitmarkerType = 'none';
     }
     if (this.damageFlash > 0) this.damageFlash = Math.max(0, this.damageFlash - dt * 2.2);
+    if (this.flashAlpha > 0) this.flashAlpha = Math.max(0, this.flashAlpha - dt * 0.48);
+    if (this.gasAlpha > 0) this.gasAlpha = Math.max(0, this.gasAlpha - dt * 1.4);
     if (this.damageAngleTimer > 0) {
       this.damageAngleTimer -= dt;
       if (this.damageAngleTimer <= 0) this.damageAngle = null;
@@ -1244,17 +1429,20 @@ export class ShanghaiFpsEngine {
     const mag = _vecA.length();
     if (mag > 1) _vecA.divideScalar(mag);
 
-    // Authentic Soldier Front crisp pace + weapon weight scaling
+    // SF crisp pace + weapon weight scaling + sprint boost when not shooting/scoped/crouched
+    const canSprint = !isCrouched && !isWalking && this.scopeStage === 0 && !this.fireHeld && forwardInput > 0.25 && this.reloadTimer <= 0;
+    this.sprinting = canSprint && mag > 0.4 && this.grounded;
     let maxSpeed = 8.1 * spec.moveSpeedMult;
+    if (this.sprinting) maxSpeed *= 1.1;
     if (isCrouched) maxSpeed *= 0.52;
     else if (isWalking) maxSpeed *= 0.56;
     if (this.scopeStage > 0) maxSpeed *= spec.hasScope ? 0.58 : 0.74;
 
-    // Ultra-snappy counter-strafe / step-stop response!
     const targetVx = _vecA.x * maxSpeed;
     const targetVz = _vecA.z * maxSpeed;
     if (this.grounded) {
-      const rate = mag > 0.05 ? 20 : 28;
+      this.coyoteTimer = 0.12;
+      const rate = mag > 0.05 ? 20 : 29;
       this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, targetVx, rate, dt);
       this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, targetVz, rate, dt);
       if (mag < 0.05 && Math.hypot(this.playerVel.x, this.playerVel.z) < 0.28) {
@@ -1262,14 +1450,15 @@ export class ShanghaiFpsEngine {
         this.playerVel.z = 0;
       }
     } else {
-      // Responsive tactical air control (for SF jump-peeks!)
-      this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, targetVx, 5.2, dt);
-      this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, targetVz, 5.2, dt);
+      this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+      this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, targetVx, 5.8, dt);
+      this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, targetVz, 5.8, dt);
     }
 
-    if (this.grounded && (this.keys['Space'] || this.mobileJumpQueued)) {
+    if ((this.grounded || this.coyoteTimer > 0) && (this.keys['Space'] || this.mobileJumpQueued)) {
       this.playerVel.y = 7.45;
       this.grounded = false;
+      this.coyoteTimer = 0;
       this.crouched = false;
       this.mobileJumpQueued = false;
     } else {
@@ -1344,7 +1533,7 @@ export class ShanghaiFpsEngine {
     this.camera.quaternion.setFromEuler(_camEuler);
 
     this.shotFovPunch = THREE.MathUtils.damp(this.shotFovPunch, 0, 14, dt);
-    let targetFov = 74;
+    let targetFov = this.sprinting ? 78 : 74;
     if (this.scopeStage === 1) targetFov = spec.adsFov;
     else if (this.scopeStage === 2) targetFov = 12;
     this.currentFov = THREE.MathUtils.damp(this.currentFov, targetFov + this.shotFovPunch, 18, dt);
@@ -1357,16 +1546,21 @@ export class ShanghaiFpsEngine {
   private updateWeapon(dt: number) {
     if (!this.playerAlive) return;
     const spec = WEAPONS[this.currentWeapon];
-    const ws = this.weaponStates[this.currentWeapon];
-    const vm = this.viewModels[this.currentWeapon];
+    const ws = this.getWeaponState(this.currentWeapon);
+    const vm = this.getOrBuildViewModel(this.currentWeapon);
 
     if (this.fireCooldown > 0) this.fireCooldown -= dt;
     if (this.equipTimer > 0) this.equipTimer -= dt;
 
-    // Reload animation with real removable magazine drop & re-insert!
+    if (vm.barrelSpinObj) {
+      const spinTarget = this.fireHeld && spec.archetype === 'mg_gatling' && ws.ammo > 0 ? 22 : 0;
+      this.barrelSpinVel = THREE.MathUtils.damp(this.barrelSpinVel, spinTarget, 7, dt);
+      vm.barrelSpinObj.rotation.z += this.barrelSpinVel * dt;
+    }
+
     if (this.reloadTimer > 0) {
       this.reloadTimer -= dt;
-      const p = Math.max(0, Math.min(1, 1 - this.reloadTimer / spec.reloadTime));
+      const p = Math.max(0, Math.min(1, 1 - this.reloadTimer / Math.max(0.1, spec.reloadTime)));
       const magDrop = p < 0.35 ? p / 0.35 : p > 0.7 ? (1 - p) / 0.3 : 1.0;
       vm.mag.position.y = vm.magRestPos.y - magDrop * 0.24;
       vm.mag.rotation.x = magDrop * 0.22;
@@ -1377,7 +1571,7 @@ export class ShanghaiFpsEngine {
         ws.reserve -= load;
         vm.mag.position.copy(vm.magRestPos);
         vm.mag.rotation.x = 0;
-        this.boltOffset = 0.055; // rack charging handle / slide!
+        this.boltOffset = 0.055;
         soundEngine.playReload('end');
       }
     } else {
@@ -1385,15 +1579,39 @@ export class ShanghaiFpsEngine {
       vm.mag.rotation.x = 0;
     }
 
-    // Reciprocating bolt/slide blowback spring
     this.boltOffset = THREE.MathUtils.damp(this.boltOffset, 0, 22, dt);
+    this.leftBoltOffset = THREE.MathUtils.damp(this.leftBoltOffset, 0, 22, dt);
     vm.bolt.position.z = vm.boltRestZ + this.boltOffset;
+    if (vm.leftBolt && vm.leftBoltRestZ !== undefined) vm.leftBolt.position.z = vm.leftBoltRestZ + this.leftBoltOffset;
+
+    if (this.meleeSwingTimer > 0 && vm.swingPivot) {
+      this.meleeSwingTimer = Math.max(0, this.meleeSwingTimer - dt);
+      const t = 1 - this.meleeSwingTimer / Math.max(0.05, this.meleeSwingDur);
+      const swing = Math.sin(t * Math.PI);
+      if (this.meleeSwingHeavy) {
+        vm.swingPivot.rotation.set(-swing * 1.15, swing * 0.35, -swing * 0.5);
+        vm.swingPivot.position.set(-swing * 0.06, swing * 0.04, -swing * 0.14);
+      } else {
+        vm.swingPivot.rotation.set(-swing * 0.65, swing * 1.05, swing * 0.8);
+        vm.swingPivot.position.set(-swing * 0.1, 0, -swing * 0.09);
+      }
+    } else if (vm.swingPivot) {
+      vm.swingPivot.rotation.x = THREE.MathUtils.damp(vm.swingPivot.rotation.x, 0, 16, dt);
+      vm.swingPivot.rotation.y = THREE.MathUtils.damp(vm.swingPivot.rotation.y, 0, 16, dt);
+      vm.swingPivot.rotation.z = THREE.MathUtils.damp(vm.swingPivot.rotation.z, 0, 16, dt);
+      vm.swingPivot.position.set(0, 0, 0);
+    }
 
     const canFire = this.pointerLocked || this.mobileActive;
     const wantsFire = spec.automatic ? this.fireHeld : this.fireJustPressed;
     if (wantsFire && this.fireCooldown <= 0 && this.reloadTimer <= 0 && this.equipTimer <= 0 && canFire) {
-      if (ws.ammo > 0) this.firePlayerWeapon();
-      else {
+      if (spec.category === 'melee') {
+        this.performMeleeAttack(false);
+      } else if (spec.category === 'lethal' || spec.category === 'tactical') {
+        this.throwActiveGrenade(false);
+      } else if (ws.ammo > 0) {
+        this.firePlayerWeapon();
+      } else {
         soundEngine.playDryFire();
         this.fireCooldown = 0.22;
         if (ws.reserve > 0) this.startReload();
@@ -1415,12 +1633,21 @@ export class ShanghaiFpsEngine {
       (vm.muzzleFlash.material as THREE.SpriteMaterial).opacity = 0;
       this.muzzleLight.intensity = 0;
     }
+    if (vm.leftMuzzleFlash) {
+      if (this.leftMuzzleFlashTimer > 0) {
+        this.leftMuzzleFlashTimer -= dt;
+        (vm.leftMuzzleFlash.material as THREE.SpriteMaterial).opacity = Math.max(0, this.leftMuzzleFlashTimer / 0.052);
+      } else {
+        (vm.leftMuzzleFlash.material as THREE.SpriteMaterial).opacity = 0;
+      }
+    }
 
     const targetPos = this.scopeStage > 0 ? vm.adsPos : vm.basePos;
     const isReloading = this.reloadTimer > 0;
-    const reloadTilt = isReloading ? Math.sin(Math.min(1, 1 - this.reloadTimer / spec.reloadTime) * Math.PI) * 0.42 : 0;
-    const equipDrop = this.equipTimer > 0 ? Math.pow(this.equipTimer / spec.equipTime, 1.5) * 0.26 : 0;
+    const reloadTilt = isReloading && spec.reloadTime > 0 ? Math.sin(Math.min(1, 1 - this.reloadTimer / spec.reloadTime) * Math.PI) * 0.42 : 0;
+    const equipDrop = this.equipTimer > 0 && spec.equipTime > 0 ? Math.pow(this.equipTimer / spec.equipTime, 1.5) * 0.26 : 0;
     const crouchCant = this.crouched && this.scopeStage === 0 ? 0.08 : 0;
+    const sprintCant = this.sprinting ? -0.18 : 0;
     const idleBreath = Math.sin(this.elapsed * 2.1) * 0.0028;
 
     vm.group.position.x = THREE.MathUtils.damp(
@@ -1431,105 +1658,224 @@ export class ShanghaiFpsEngine {
     );
     vm.group.position.y = THREE.MathUtils.damp(
       vm.group.position.y,
-      targetPos.y + this.swayY + idleBreath - this.landDip * 0.35 + Math.abs(Math.cos(this.bobPhase)) * 0.009 * this.bobAmount * (this.scopeStage > 0 ? 0.18 : 1) - equipDrop - reloadTilt * 0.12,
+      targetPos.y + this.swayY + idleBreath - this.landDip * 0.35 + Math.abs(Math.cos(this.bobPhase)) * 0.009 * this.bobAmount * (this.scopeStage > 0 ? 0.18 : 1) - equipDrop - reloadTilt * 0.12 - (this.sprinting ? 0.032 : 0),
       16,
       dt
     );
     vm.group.position.z = THREE.MathUtils.damp(vm.group.position.z, targetPos.z + this.recoilKickZ, 20, dt);
 
-    vm.group.rotation.x = this.recoilKickPitch * 1.45 - equipDrop * 1.8 - reloadTilt * 0.5;
-    vm.group.rotation.y = this.swayX * 1.8;
-    vm.group.rotation.z = reloadTilt * 0.9 + crouchCant + this.camRoll * 1.8 + equipDrop * 0.65;
+    vm.group.rotation.x = this.recoilKickPitch * 1.45 - equipDrop * 1.8 - reloadTilt * 0.5 + sprintCant * 0.55;
+    vm.group.rotation.y = this.swayX * 1.8 + (this.sprinting ? 0.18 : 0);
+    vm.group.rotation.z = reloadTilt * 0.9 + crouchCant + sprintCant + this.camRoll * 1.8 + equipDrop * 0.65;
   }
 
-  private firePlayerWeapon() {
+  private performMeleeAttack(heavy: boolean) {
     const spec = WEAPONS[this.currentWeapon];
-    const ws = this.weaponStates[this.currentWeapon];
-    const vm = this.viewModels[this.currentWeapon];
+    this.meleeSwingHeavy = heavy;
+    this.meleeSwingDur = heavy ? 0.38 : 0.25;
+    this.meleeSwingTimer = this.meleeSwingDur;
+    this.fireCooldown = heavy ? 0.68 : 1 / spec.fireRate;
+    soundEngine.playMeleeSwing(heavy);
 
-    ws.ammo -= 1;
-    this.fireCooldown = 1 / spec.fireRate;
-    this.muzzleFlashTimer = 0.052;
-    this.boltOffset = spec.id === 'm92f' ? 0.048 : 0.068; // crisp blowback!
-    vm.muzzleFlash.material.rotation = Math.random() * Math.PI * 2;
-    this.muzzleLight.position.set(0.18, -0.04, -0.78);
-    this.worldMuzzleTimer = 0.06;
-    this.worldMuzzleLight.position.copy(this.camera.position);
-    soundEngine.playShot(this.currentWeapon, 1.0);
-    window.setTimeout(() => {
-      if (!this.disposed) soundEngine.playShellBounce();
-    }, 240 + Math.random() * 80);
-
-    // Dynamic CoD shot FOV punch & eject spinning brass shell casing!
-    this.shotFovPunch = Math.min(4.8, this.shotFovPunch + (spec.hasScope ? 4.2 : spec.id === 'ak74' ? 1.9 : 1.25));
-    if (!(spec.hasScope && this.scopeStage > 0)) {
-      this.spawnShellCasing(vm);
-    }
-
-    const spread = this.computeCurrentSpread();
-    const rx = (Math.random() - 0.5) * 2 * spread;
-    const ry = (Math.random() - 0.5) * 2 * spread;
-
+    const range = (spec.meleeRange ?? 2.6) * (heavy ? 1.12 : 1.0);
     const origin = this.camera.position.clone();
-    _vecA.set(rx, ry, -1).normalize().applyQuaternion(this.camera.quaternion);
-    const dir = _vecA.clone();
-
-    this.spreadBloom = Math.min(spec.maxSpread, this.spreadBloom + spec.spreadPerShot);
-    this.recoilKickZ = Math.min(0.125, this.recoilKickZ + (spec.hasScope ? 0.095 : 0.065));
-    this.recoilKickPitch = Math.min(0.14, this.recoilKickPitch + spec.recoilPitch * 1.32);
-    this.playerPitch = THREE.MathUtils.clamp(this.playerPitch + spec.recoilPitch * 0.52, -1.42, 1.42);
-    this.playerYaw += (Math.random() - 0.5) * spec.recoilYaw;
-    this.screenShake = Math.min(1, this.screenShake + (spec.hasScope ? 0.92 : 0.28));
-
-    const wallHit = this.collider ? this.collider.raycast(origin, dir, 190) : null;
-    const maxDist = wallHit ? wallHit.distance : 190;
-
-    let hitBot: BotEntity | null = null;
-    let hitDist = maxDist;
+    _vecA.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    let bestBot: BotEntity | null = null;
+    let bestDist = range;
     let hitHead = false;
-    const hitPoint = wallHit ? wallHit.point.clone() : origin.clone().addScaledVector(dir, 140);
+    const hitPt = origin.clone();
 
     for (const bot of this.bots) {
       if (!bot.alive || bot.team === 'alpha') continue;
-      const headT = this.intersectSphere(origin, dir, bot.pos.x, bot.pos.y + 1.66, bot.pos.z, 0.24);
-      if (headT !== null && headT < hitDist) {
-        hitDist = headT;
-        hitBot = bot;
+      const headT = this.intersectSphere(origin, _vecA, bot.pos.x, bot.pos.y + 1.56, bot.pos.z, 0.36);
+      if (headT !== null && headT < bestDist) {
+        bestDist = headT;
+        bestBot = bot;
         hitHead = true;
-        hitPoint.copy(origin).addScaledVector(dir, headT);
+        hitPt.copy(origin).addScaledVector(_vecA, headT);
         continue;
       }
-      for (const oy of [1.3, 0.96, 0.54]) {
-        const bodyT = this.intersectSphere(origin, dir, bot.pos.x, bot.pos.y + oy, bot.pos.z, 0.34);
-        if (bodyT !== null && bodyT < hitDist) {
-          hitDist = bodyT;
-          hitBot = bot;
+      for (const oy of [1.22, 0.88]) {
+        const bodyT = this.intersectSphere(origin, _vecA, bot.pos.x, bot.pos.y + oy, bot.pos.z, 0.48);
+        if (bodyT !== null && bodyT < bestDist) {
+          bestDist = bodyT;
+          bestBot = bot;
           hitHead = false;
-          hitPoint.copy(origin).addScaledVector(dir, bodyT);
+          hitPt.copy(origin).addScaledVector(_vecA, bodyT);
         }
       }
     }
 
-    _vecB.set(this.scopeStage > 0 ? 0 : 0.16, this.scopeStage > 0 ? -0.05 : -0.14, -0.55).applyQuaternion(this.camera.quaternion).add(origin);
-    this.spawnTracer(_vecB, hitPoint, spec.tracerColor);
-    this.spawnSmokeWisp(_vecB, dir);
-
-    if (hitBot) {
-      const dmg = Math.round(spec.damage * (hitHead ? spec.headshotMult : 1));
-      this.spawnBurst(hitPoint, this.bloodMat, 9, 4.4);
-      const killed = this.damageBot(hitBot, dmg, 'YOU', 'alpha', spec.shortName, hitHead);
-      this.hitmarkerType = hitHead ? 'headshot' : killed ? 'kill' : 'hit';
-      soundEngine.playHitmarker(hitHead ? 'headshot' : killed ? 'kill' : 'hit');
+    if (bestBot) {
+      const dmg = Math.round(spec.damage * (heavy ? 1.55 : 1.0) * (hitHead ? 1.35 : 1.0));
+      soundEngine.playMeleeHit();
+      this.spawnBurst(hitPt, this.bloodMat, 10, 4.6);
+      const killed = this.damageBot(bestBot, dmg, 'YOU', 'alpha', spec.shortName, hitHead);
+      this.hitmarkerType = killed ? 'kill' : hitHead ? 'headshot' : 'hit';
+      soundEngine.playHitmarker(killed ? 'kill' : hitHead ? 'headshot' : 'hit');
       this.hitmarkerTimer = 0.24;
-    } else if (wallHit) {
-      this.spawnDecal(wallHit.point, wallHit.normal);
-      this.spawnBurst(wallHit.point, this.sparkMat, 7, 5.8);
-      this.spawnBurst(wallHit.point, this.dustPuffMat, 8, 2.8);
     }
+  }
+
+  private throwActiveGrenade(underhand: boolean) {
+    const spec = WEAPONS[this.currentWeapon];
+    const ws = this.getWeaponState(this.currentWeapon);
+    if (ws.ammo <= 0) {
+      if (ws.reserve <= 0) return;
+      ws.reserve -= 1;
+      ws.ammo = 1;
+    }
+    ws.ammo -= 1;
+    if (ws.ammo === 0 && ws.reserve > 0) {
+      ws.reserve -= 1;
+      ws.ammo = 1;
+    }
+    this.fireCooldown = 0.72;
+    soundEngine.playPinPull();
+
+    const kind = spec.throwKind ?? 'frag';
+    const colorMap: Record<typeof kind, number> = {
+      frag: 0x3f5430,
+      rgd5: 0x4f6236,
+      pineapple: 0x2d3b22,
+      gas: 0x84cc16,
+      smoke: 0x94a3b8,
+      flash: 0xe2e8f0,
+    };
+    const mat = new THREE.MeshStandardMaterial({ color: colorMap[kind], roughness: 0.48, metalness: 0.35 });
+    const mesh = new THREE.Mesh(this.grenadeGeo, mat);
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    const pos = this.camera.position.clone().addScaledVector(dir, 0.7);
+    mesh.position.copy(pos);
+    this.scene.add(mesh);
+
+    const speed = underhand ? 10.5 : 19.5;
+    const vel = dir.multiplyScalar(speed);
+    vel.y += underhand ? 2.4 : 4.2;
+
+    this.grenades.push({
+      mesh,
+      pos,
+      vel,
+      fuse: kind === 'flash' ? 1.45 : kind === 'smoke' || kind === 'gas' ? 1.8 : 2.15,
+      kind,
+      radius: spec.blastRadius ?? 8.5,
+      damage: spec.blastDamage ?? 120,
+      ownerTeam: 'alpha',
+      ownerName: 'YOU',
+      weaponName: spec.shortName,
+    });
+  }
+
+  private firePlayerWeapon() {
+    const spec = WEAPONS[this.currentWeapon];
+    const ws = this.getWeaponState(this.currentWeapon);
+    const vm = this.getOrBuildViewModel(this.currentWeapon);
+
+    ws.ammo -= 1;
+    this.fireCooldown = 1 / spec.fireRate;
+
+    const useLeft = Boolean(spec.dualWield && this.dualSide === 1);
+    if (spec.dualWield) this.dualSide = this.dualSide === 0 ? 1 : 0;
+
+    if (useLeft && vm.leftMuzzleFlash) {
+      this.leftMuzzleFlashTimer = 0.052;
+      this.leftBoltOffset = 0.052;
+      vm.leftMuzzleFlash.material.rotation = Math.random() * Math.PI * 2;
+    } else {
+      this.muzzleFlashTimer = 0.052;
+      this.boltOffset = spec.category === 'pistol' ? 0.048 : 0.068;
+      vm.muzzleFlash.material.rotation = Math.random() * Math.PI * 2;
+    }
+
+    this.muzzleLight.position.set(useLeft ? -0.18 : 0.18, -0.04, -0.78);
+    this.worldMuzzleTimer = 0.06;
+    this.worldMuzzleLight.position.copy(this.camera.position);
+    soundEngine.playShot(spec.audio, 1.0);
+    window.setTimeout(() => {
+      if (!this.disposed) soundEngine.playShellBounce();
+    }, 240 + Math.random() * 80);
+
+    this.shotFovPunch = Math.min(4.8, this.shotFovPunch + (spec.hasScope ? 4.2 : spec.category === 'shotgun' ? 3.2 : spec.audio === 'ak' ? 1.9 : 1.1));
+    if (!(spec.hasScope && this.scopeStage > 0)) this.spawnShellCasing(vm);
+
+    const spread = this.computeCurrentSpread();
+    const pellets = spec.pellets ?? 1;
+    const origin = this.camera.position.clone();
+    let anyHit = false;
+    let anyHead = false;
+    let anyKill = false;
+
+    for (let p = 0; p < pellets; p++) {
+      const rx = (Math.random() - 0.5) * 2 * spread;
+      const ry = (Math.random() - 0.5) * 2 * spread;
+      _vecA.set(rx, ry, -1).normalize().applyQuaternion(this.camera.quaternion);
+      const dir = _vecA.clone();
+
+      const wallHit = this.collider ? this.collider.raycast(origin, dir, 190) : null;
+      const maxDist = wallHit ? wallHit.distance : 190;
+      let hitBot: BotEntity | null = null;
+      let hitDist = maxDist;
+      let hitHead = false;
+      const hitPoint = wallHit ? wallHit.point.clone() : origin.clone().addScaledVector(dir, 140);
+
+      for (const bot of this.bots) {
+        if (!bot.alive || bot.team === 'alpha') continue;
+        const headY = bot.pos.y + 1.66 - bot.crouchBlend * 0.48;
+        const headT = this.intersectSphere(origin, dir, bot.pos.x, headY, bot.pos.z, 0.24);
+        if (headT !== null && headT < hitDist) {
+          hitDist = headT;
+          hitBot = bot;
+          hitHead = true;
+          hitPoint.copy(origin).addScaledVector(dir, headT);
+          continue;
+        }
+        for (const oy of [1.3, 0.96, 0.54]) {
+          const bodyT = this.intersectSphere(origin, dir, bot.pos.x, bot.pos.y + oy * (1 - bot.crouchBlend * 0.28), bot.pos.z, 0.34);
+          if (bodyT !== null && bodyT < hitDist) {
+            hitDist = bodyT;
+            hitBot = bot;
+            hitHead = false;
+            hitPoint.copy(origin).addScaledVector(dir, bodyT);
+          }
+        }
+      }
+
+      if (p < 3) {
+        _vecB.set(this.scopeStage > 0 ? 0 : useLeft ? -0.18 : 0.16, this.scopeStage > 0 ? -0.05 : -0.14, -0.55).applyQuaternion(this.camera.quaternion).add(origin);
+        this.spawnTracer(_vecB, hitPoint, spec.tracerColor);
+        if (p === 0) this.spawnSmokeWisp(_vecB, dir);
+      }
+
+      if (hitBot) {
+        anyHit = true;
+        if (hitHead) anyHead = true;
+        const dmg = Math.round(spec.damage * (hitHead ? spec.headshotMult : 1));
+        this.spawnBurst(hitPoint, this.bloodMat, pellets > 1 ? 4 : 9, 4.4);
+        if (this.damageBot(hitBot, dmg, 'YOU', 'alpha', spec.shortName, hitHead)) anyKill = true;
+      } else if (wallHit && p < 3) {
+        this.spawnDecal(wallHit.point, wallHit.normal);
+        this.spawnBurst(wallHit.point, this.sparkMat, pellets > 1 ? 3 : 7, 5.8);
+        this.spawnBurst(wallHit.point, this.dustPuffMat, pellets > 1 ? 3 : 8, 2.8);
+      }
+    }
+
+    if (anyHit) {
+      this.hitmarkerType = anyHead ? 'headshot' : anyKill ? 'kill' : 'hit';
+      soundEngine.playHitmarker(anyHead ? 'headshot' : anyKill ? 'kill' : 'hit');
+      this.hitmarkerTimer = 0.24;
+    }
+
+    this.spreadBloom = Math.min(spec.maxSpread, this.spreadBloom + spec.spreadPerShot);
+    this.recoilKickZ = Math.min(0.125, this.recoilKickZ + (spec.hasScope ? 0.095 : spec.category === 'shotgun' ? 0.1 : 0.062));
+    this.recoilKickPitch = Math.min(0.14, this.recoilKickPitch + spec.recoilPitch * 1.32);
+    this.playerPitch = THREE.MathUtils.clamp(this.playerPitch + spec.recoilPitch * 0.52, -1.42, 1.42);
+    this.playerYaw += (Math.random() - 0.5) * spec.recoilYaw;
+    this.screenShake = Math.min(1, this.screenShake + (spec.hasScope ? 0.92 : spec.category === 'shotgun' ? 0.72 : 0.24));
 
     if (ws.ammo === 0 && ws.reserve > 0 && !spec.automatic) {
       setTimeout(() => {
-        if (this.phase === 'playing' && this.weaponStates[this.currentWeapon].ammo === 0) this.startReload();
+        if (this.phase === 'playing' && this.getWeaponState(this.currentWeapon).ammo === 0) this.startReload();
       }, 280);
     }
   }
@@ -1685,52 +2031,113 @@ export class ShanghaiFpsEngine {
       let targetBot: BotEntity | null = null;
       let targetIsPlayer = false;
       let bestDist = 48;
-      _vecA.set(bot.pos.x, bot.pos.y + 1.5, bot.pos.z);
+      _vecA.set(bot.pos.x, bot.pos.y + 1.5 - bot.crouchBlend * 0.4, bot.pos.z);
 
-      if (bot.team === 'bravo' && this.playerAlive) {
-        const d = bot.pos.distanceTo(this.playerPos);
-        if (d < bestDist && this.hasLineOfSight(_vecA, this.playerPos.x, this.playerPos.y + this.eyeHeight - 0.15, this.playerPos.z)) {
-          bestDist = d;
-          targetPos = this.playerPos;
-          targetIsPlayer = true;
+      if (bot.blindTimer > 0) bot.blindTimer = Math.max(0, bot.blindTimer - dt);
+
+      if (bot.blindTimer <= 0) {
+        if (bot.team === 'bravo' && this.playerAlive) {
+          const d = bot.pos.distanceTo(this.playerPos);
+          if (d < bestDist && this.hasLineOfSight(_vecA, this.playerPos.x, this.playerPos.y + this.eyeHeight - 0.15, this.playerPos.z)) {
+            bestDist = d;
+            targetPos = this.playerPos;
+            targetIsPlayer = true;
+          }
+        }
+        for (const other of this.bots) {
+          if (!other.alive || other.team === bot.team) continue;
+          const d = bot.pos.distanceTo(other.pos);
+          if (d < bestDist && this.hasLineOfSight(_vecA, other.pos.x, other.pos.y + 1.35, other.pos.z)) {
+            bestDist = d;
+            targetPos = other.pos;
+            targetBot = other;
+            targetIsPlayer = false;
+          }
         }
       }
-      for (const other of this.bots) {
-        if (!other.alive || other.team === bot.team) continue;
-        const d = bot.pos.distanceTo(other.pos);
-        if (d < bestDist && this.hasLineOfSight(_vecA, other.pos.x, other.pos.y + 1.35, other.pos.z)) {
-          bestDist = d;
-          targetPos = other.pos;
-          targetBot = other;
-          targetIsPlayer = false;
+
+      let threatPos: THREE.Vector3 | null = null;
+      for (const gr of this.grenades) {
+        if (gr.kind !== 'smoke' && gr.pos.distanceToSquared(bot.pos) < 36) {
+          threatPos = gr.pos;
+          break;
+        }
+      }
+      if (!threatPos) {
+        for (const c of this.clouds) {
+          if (c.kind === 'gas' && c.pos.distanceToSquared(bot.pos) < (c.radius + 1.5) ** 2) {
+            threatPos = c.pos;
+            break;
+          }
         }
       }
 
-      let moveX = 0;
-      let moveZ = 0;
-      let speed = 4.2;
+      let desiredVx = 0;
+      let desiredVz = 0;
+      let targetCrouch = 0;
       let strafeLean = 0;
 
-      if (targetPos) {
-        bot.yaw = this.dampAngle(bot.yaw, Math.atan2(-(targetPos.x - bot.pos.x), -(targetPos.z - bot.pos.z)), 9.5, dt);
-        bot.strafeTimer -= dt;
-        if (bot.strafeTimer <= 0) {
-          bot.strafeTimer = 0.8 + Math.random() * 1.2;
-          bot.strafeDir = Math.random() > 0.5 ? 1 : -1;
+      if (bot.blindTimer > 0) {
+        bot.state = 'blinded';
+        bot.yaw += Math.sin(this.elapsed * 3.5 + bot.walkPhase) * dt * 2.4;
+        desiredVx = Math.cos(bot.yaw) * 1.4;
+        desiredVz = -Math.sin(bot.yaw) * 1.4;
+      } else if (threatPos) {
+        bot.state = 'evade';
+        const ex = bot.pos.x - threatPos.x;
+        const ez = bot.pos.z - threatPos.z;
+        const el = Math.max(0.1, Math.hypot(ex, ez));
+        desiredVx = (ex / el) * 5.6;
+        desiredVz = (ez / el) * 5.6;
+        bot.yaw = this.dampAngle(bot.yaw, Math.atan2(-ex, -ez), 11, dt);
+      } else if (targetPos) {
+        bot.yaw = this.dampAngle(bot.yaw, Math.atan2(-(targetPos.x - bot.pos.x), -(targetPos.z - bot.pos.z)), 10.5, dt);
+        bot.stateTimer -= dt;
+        if (bot.stateTimer <= 0) {
+          if (bot.hp < 32 && Math.random() < 0.7) {
+            bot.state = 'retreat';
+            bot.stateTimer = 0.8 + Math.random() * 0.6;
+          } else {
+            const roll = Math.random();
+            bot.state = roll < 0.36 ? 'strafe_burst' : roll < 0.68 ? 'jiggle_peek' : 'crouch_fire';
+            bot.stateTimer = bot.state === 'jiggle_peek' ? 0.36 + Math.random() * 0.25 : 0.9 + Math.random() * 0.9;
+            bot.strafeDir = Math.random() > 0.5 ? 1 : -1;
+          }
         }
-        moveX = Math.cos(bot.yaw) * bot.strafeDir;
-        moveZ = -Math.sin(bot.yaw) * bot.strafeDir;
-        speed = 2.9;
-        strafeLean = -bot.strafeDir * 0.08;
+        if (bot.state === 'jiggle_peek') {
+          desiredVx = Math.cos(bot.yaw) * bot.strafeDir * 4.35;
+          desiredVz = -Math.sin(bot.yaw) * bot.strafeDir * 4.35;
+          strafeLean = -bot.strafeDir * 0.14;
+        } else if (bot.state === 'crouch_fire') {
+          targetCrouch = 1;
+          desiredVx = Math.cos(bot.yaw) * bot.strafeDir * 0.9;
+          desiredVz = -Math.sin(bot.yaw) * bot.strafeDir * 0.9;
+        } else if (bot.state === 'retreat') {
+          const rx = bot.pos.x - targetPos.x;
+          const rz = bot.pos.z - targetPos.z;
+          const rl = Math.max(0.1, Math.hypot(rx, rz));
+          desiredVx = (rx / rl) * 4.9;
+          desiredVz = (rz / rl) * 4.9;
+        } else {
+          desiredVx = Math.cos(bot.yaw) * bot.strafeDir * 3.35;
+          desiredVz = -Math.sin(bot.yaw) * bot.strafeDir * 3.35;
+          strafeLean = -bot.strafeDir * 0.09;
+        }
+
         bot.reactionTimer -= dt;
-        if ((this.mode === 'tdm' || Math.random() < 0.18) && bot.reactionTimer <= 0 && bot.fireCooldown <= 0) {
+        bot.burstPause = Math.max(0, bot.burstPause - dt);
+        if ((this.mode === 'tdm' || Math.random() < 0.18) && bot.reactionTimer <= 0 && bot.fireCooldown <= 0 && bot.burstPause <= 0) {
           this.botFire(bot, targetPos, targetBot, targetIsPlayer, bestDist);
+          bot.burstLeft -= 1;
+          if (bot.burstLeft <= 0) {
+            bot.burstLeft = 2 + Math.floor(Math.random() * 4);
+            bot.burstPause = 0.28 + Math.random() * 0.36;
+          }
         }
       } else {
-        bot.reactionTimer = 0.35 + Math.random() * 0.25;
-        if (bot.path.length === 0 || bot.pathIdx >= bot.path.length) {
-          this.assignBotPath(bot);
-        }
+        bot.state = 'patrol';
+        bot.reactionTimer = 0.28 + Math.random() * 0.22;
+        if (bot.path.length === 0 || bot.pathIdx >= bot.path.length) this.assignBotPath(bot);
         const node = bot.path[bot.pathIdx] ?? this.waypoints[bot.waypointIdx];
         if (node) {
           const dx = node.x - bot.pos.x;
@@ -1740,20 +2147,23 @@ export class ShanghaiFpsEngine {
             bot.pathIdx++;
             if (bot.pathIdx >= bot.path.length) this.assignBotPath(bot);
           } else {
-            bot.yaw = this.dampAngle(bot.yaw, Math.atan2(-dx, -dz), 7.2, dt);
-            moveX = dx / dist;
-            moveZ = dz / dist;
+            bot.yaw = this.dampAngle(bot.yaw, Math.atan2(-dx, -dz), 7.8, dt);
+            desiredVx = (dx / dist) * 4.6;
+            desiredVz = (dz / dist) * 4.6;
           }
         }
       }
 
-      bot.pos.x += moveX * speed * dt;
-      bot.pos.z += moveZ * speed * dt;
-      const hitWall = this.collider.resolveWalls(bot.pos, 0.48, 1.75, 0.55);
+      bot.velX = THREE.MathUtils.damp(bot.velX, desiredVx, 11, dt);
+      bot.velZ = THREE.MathUtils.damp(bot.velZ, desiredVz, 11, dt);
+      bot.crouchBlend = THREE.MathUtils.damp(bot.crouchBlend, targetCrouch, 10, dt);
+
+      bot.pos.x += bot.velX * dt;
+      bot.pos.z += bot.velZ * dt;
+      const hitWall = this.collider.resolveWalls(bot.pos, 0.48, 1.75 - bot.crouchBlend * 0.45, 0.55);
       if (hitWall && targetPos) {
-        // Flip combat strafe direction immediately instead of grinding into walls
         bot.strafeDir *= -1;
-        bot.strafeTimer = 0.7;
+        bot.stateTimer = 0.4;
       }
 
       const floorY = this.collider.getFloorHeight(bot.pos.x, bot.pos.z, bot.pos.y + 0.65, 1.5);
@@ -1764,7 +2174,6 @@ export class ShanghaiFpsEngine {
         this.assignBotPath(bot);
       }
 
-      // Tight anti-stuck monitor using real displacement
       const movedSq = (bot.pos.x - bot.lastPos.x) ** 2 + (bot.pos.z - bot.lastPos.z) ** 2;
       if (!targetPos && movedSq < 0.0004) {
         bot.stuckTimer += dt;
@@ -1772,7 +2181,6 @@ export class ShanghaiFpsEngine {
           bot.stuckTimer = 0;
           this.assignBotPath(bot);
           if (bot.path.length > 0) {
-            // Gently nudge toward nearest open path node center
             const next = bot.path[0];
             bot.pos.x = THREE.MathUtils.lerp(bot.pos.x, next.x, 0.18);
             bot.pos.z = THREE.MathUtils.lerp(bot.pos.z, next.z, 0.18);
@@ -1784,37 +2192,35 @@ export class ShanghaiFpsEngine {
       }
       bot.lastPos.copy(bot.pos);
 
-      // Articulated running animation (2-segment hip + knee bends + torso lean + flinch!)
+      const moveSpeed = Math.hypot(bot.velX, bot.velZ);
       bot.rig.root.position.copy(bot.pos);
       bot.rig.root.rotation.y = bot.yaw;
       bot.rig.upperBody.rotation.z = THREE.MathUtils.damp(bot.rig.upperBody.rotation.z, strafeLean, 10, dt);
-      bot.rig.upperBody.rotation.x = bot.flinchAmount + (Math.hypot(moveX, moveZ) > 0.2 ? -0.06 : 0);
+      bot.rig.upperBody.rotation.x = bot.flinchAmount + (moveSpeed > 0.35 ? -0.07 : 0) + bot.crouchBlend * 0.18;
       bot.rig.gunArm.position.z = -0.04 + bot.gunRecoil;
 
-      const moving = Math.hypot(moveX, moveZ) > 0.2;
-      if (moving) {
-        bot.walkPhase += dt * speed * 2.8;
+      const crouchDrop = bot.crouchBlend * 0.28;
+      if (moveSpeed > 0.25) {
+        bot.walkPhase += dt * moveSpeed * 2.7;
         const p = bot.walkPhase;
-        const lSwing = Math.sin(p) * 0.56;
-        const rSwing = Math.sin(p + Math.PI) * 0.56;
-        bot.rig.leftHip.rotation.x = lSwing;
-        bot.rig.rightHip.rotation.x = rSwing;
-        // Natural running knee bend when leg lifts behind / passes mid-stride!
-        bot.rig.leftKnee.rotation.x = -Math.max(0, Math.cos(p - 0.5)) * 0.72;
-        bot.rig.rightKnee.rotation.x = -Math.max(0, Math.cos(p + Math.PI - 0.5)) * 0.72;
-        bot.rig.upperBody.position.y = 0.96 + Math.abs(Math.sin(p)) * 0.045;
+        bot.rig.leftHip.rotation.x = Math.sin(p) * 0.54 - bot.crouchBlend * 0.38;
+        bot.rig.rightHip.rotation.x = Math.sin(p + Math.PI) * 0.54 - bot.crouchBlend * 0.38;
+        bot.rig.leftKnee.rotation.x = -Math.max(0, Math.cos(p - 0.5)) * 0.72 - bot.crouchBlend * 0.58;
+        bot.rig.rightKnee.rotation.x = -Math.max(0, Math.cos(p + Math.PI - 0.5)) * 0.72 - bot.crouchBlend * 0.58;
+        bot.rig.upperBody.position.y = 0.96 - crouchDrop + Math.abs(Math.sin(p)) * 0.042;
       } else {
-        bot.rig.leftHip.rotation.x = THREE.MathUtils.damp(bot.rig.leftHip.rotation.x, 0, 10, dt);
-        bot.rig.rightHip.rotation.x = THREE.MathUtils.damp(bot.rig.rightHip.rotation.x, 0, 10, dt);
-        bot.rig.leftKnee.rotation.x = THREE.MathUtils.damp(bot.rig.leftKnee.rotation.x, 0, 10, dt);
-        bot.rig.rightKnee.rotation.x = THREE.MathUtils.damp(bot.rig.rightKnee.rotation.x, 0, 10, dt);
-        bot.rig.upperBody.position.y = 0.96 + Math.sin(this.elapsed * 2.4 + bot.walkPhase) * 0.012;
+        bot.rig.leftHip.rotation.x = THREE.MathUtils.damp(bot.rig.leftHip.rotation.x, -bot.crouchBlend * 0.55, 10, dt);
+        bot.rig.rightHip.rotation.x = THREE.MathUtils.damp(bot.rig.rightHip.rotation.x, -bot.crouchBlend * 0.55, 10, dt);
+        bot.rig.leftKnee.rotation.x = THREE.MathUtils.damp(bot.rig.leftKnee.rotation.x, -bot.crouchBlend * 0.85, 10, dt);
+        bot.rig.rightKnee.rotation.x = THREE.MathUtils.damp(bot.rig.rightKnee.rotation.x, -bot.crouchBlend * 0.85, 10, dt);
+        bot.rig.upperBody.position.y = 0.96 - crouchDrop + Math.sin(this.elapsed * 2.4 + bot.walkPhase) * 0.012;
       }
     }
   }
 
   private botFire(bot: BotEntity, targetPos: THREE.Vector3, targetBot: BotEntity | null, targetIsPlayer: boolean, dist: number) {
-    bot.fireCooldown = 0.18 + Math.random() * 0.24;
+    const bSpec = WEAPONS[bot.weaponId] ?? WEAPONS.ak74;
+    bot.fireCooldown = Math.max(0.11, 1 / Math.max(2, bSpec.fireRate) * 1.65);
     bot.muzzleFlashTimer = 0.06;
     bot.gunRecoil = 0.065;
     bot.rig.muzzleFlash.material.rotation = Math.random() * Math.PI * 2;
@@ -1826,23 +2232,199 @@ export class ShanghaiFpsEngine {
     );
     this.spawnTracer(_vecB, _vecC, bot.team === 'alpha' ? 0x8ad0ff : 0xff9b70);
     const pd = bot.pos.distanceTo(this.playerPos);
-    if (pd < 55) soundEngine.playShot(bot.team === 'bravo' ? 'ak74' : 'm4a1', Math.max(0.08, 1 - pd / 55) * 0.52);
+    if (pd < 55) soundEngine.playShot(bSpec.audio, Math.max(0.08, 1 - pd / 55) * 0.48);
 
-    const hitChance = THREE.MathUtils.clamp(0.45 - dist * 0.008, 0.08, 0.4);
+    const crouchBonus = bot.crouchBlend > 0.5 ? 0.08 : 0;
+    const hitChance = THREE.MathUtils.clamp(0.44 + crouchBonus - dist * 0.008, 0.08, 0.46);
     if (Math.random() < hitChance) {
-      const dmg = Math.round(9 + Math.random() * 8);
+      const dmg = Math.round(8 + Math.random() * 7);
       if (targetIsPlayer) this.damagePlayer(dmg, bot.pos, bot.name, bot.team);
-      else if (targetBot) this.damageBot(targetBot, dmg, bot.name, bot.team, bot.team === 'bravo' ? 'AK74' : 'M4A1', Math.random() < 0.14);
+      else if (targetBot) this.damageBot(targetBot, dmg, bot.name, bot.team, bSpec.shortName, Math.random() < 0.14);
     }
   }
 
   private hasLineOfSight(origin: THREE.Vector3, tx: number, ty: number, tz: number): boolean {
     if (!this.collider) return false;
+    // Smoke clouds block bot line of sight!
+    for (const c of this.clouds) {
+      if (c.kind !== 'smoke') continue;
+      const sx = tx - origin.x, sy = ty - origin.y, sz = tz - origin.z;
+      const segLenSq = sx * sx + sy * sy + sz * sz;
+      if (segLenSq < 0.01) continue;
+      const t = Math.max(0, Math.min(1, ((c.pos.x - origin.x) * sx + (c.pos.y - origin.y) * sy + (c.pos.z - origin.z) * sz) / segLenSq));
+      const dx = origin.x + sx * t - c.pos.x;
+      const dy = origin.y + sy * t - c.pos.y;
+      const dz = origin.z + sz * t - c.pos.z;
+      if (dx * dx + dy * dy + dz * dz < (c.radius * 0.78) ** 2) return false;
+    }
     _vecB.set(tx - origin.x, ty - origin.y, tz - origin.z);
     const dist = _vecB.length();
     if (dist < 0.2) return true;
     _vecB.divideScalar(dist);
     return this.collider.raycast(origin, _vecB, dist - 0.35) === null;
+  }
+
+  private updateThrowables(dt: number) {
+    for (let i = this.grenades.length - 1; i >= 0; i--) {
+      const gr = this.grenades[i];
+      gr.fuse -= dt;
+      gr.vel.y -= 19.5 * dt;
+      gr.pos.addScaledVector(gr.vel, dt);
+      gr.mesh.rotation.x += dt * 8;
+      gr.mesh.rotation.z += dt * 5;
+
+      if (this.collider) {
+        const hitWall = this.collider.resolveWalls(gr.pos, 0.14, 0.22, 0.12);
+        if (hitWall) {
+          gr.vel.x *= -0.45;
+          gr.vel.z *= -0.45;
+          soundEngine.playGrenadeBounce(Math.min(0.28, gr.vel.length() * 0.02));
+        }
+        const fy = this.collider.getFloorHeight(gr.pos.x, gr.pos.z, gr.pos.y + 0.45, 0.8);
+        if (fy !== null && gr.pos.y < fy + 0.11) {
+          gr.pos.y = fy + 0.11;
+          if (gr.vel.y < -1.8) {
+            gr.vel.y *= -0.42;
+            gr.vel.x *= 0.68;
+            gr.vel.z *= 0.68;
+            soundEngine.playGrenadeBounce(Math.min(0.26, Math.abs(gr.vel.y) * 0.03));
+          } else {
+            gr.vel.y = 0;
+            gr.vel.x *= 0.84;
+            gr.vel.z *= 0.84;
+          }
+        }
+      }
+      gr.mesh.position.copy(gr.pos);
+
+      if (gr.fuse <= 0) {
+        this.scene.remove(gr.mesh);
+        (gr.mesh.material as THREE.Material).dispose();
+        this.detonateGrenade(gr);
+        this.grenades.splice(i, 1);
+      }
+    }
+
+    for (let i = this.clouds.length - 1; i >= 0; i--) {
+      const c = this.clouds[i];
+      c.life -= dt;
+      if (c.life <= 0) {
+        this.scene.remove(c.group);
+        c.group.traverse((child) => {
+          if (child instanceof THREE.Mesh) (child.material as THREE.Material).dispose();
+        });
+        this.clouds.splice(i, 1);
+        continue;
+      }
+      const fade = Math.min(1, c.life / 1.8);
+      c.group.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          const mat = child.material as THREE.MeshBasicMaterial;
+          mat.opacity = (c.kind === 'smoke' ? 0.62 : 0.34) * fade;
+        }
+      });
+      if (c.kind === 'gas') {
+        if (this.playerAlive && this.playerPos.distanceTo(c.pos) < c.radius) {
+          this.gasAlpha = Math.max(this.gasAlpha, 0.52);
+        }
+        c.tickAccum += dt;
+        if (c.tickAccum >= 0.5) {
+          c.tickAccum = 0;
+          for (const bot of this.bots) {
+            if (!bot.alive || bot.team === c.ownerTeam) continue;
+            if (bot.pos.distanceTo(c.pos) < c.radius) {
+              const killed = this.damageBot(bot, 14, c.ownerName, c.ownerTeam, c.weaponName, false);
+              if (c.ownerName === 'YOU') {
+                this.hitmarkerType = killed ? 'kill' : 'hit';
+                soundEngine.playHitmarker(killed ? 'kill' : 'hit');
+                this.hitmarkerTimer = 0.2;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private detonateGrenade(gr: ThrownGrenade) {
+    const pDist = gr.pos.distanceTo(this.playerPos);
+    if (gr.kind === 'smoke' || gr.kind === 'gas') {
+      soundEngine.playGasHiss();
+      const group = new THREE.Group();
+      group.position.copy(gr.pos);
+      const count = 9;
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2;
+        const r = i === 0 ? 0 : 1.6 + Math.random() * 1.4;
+        const mat = new THREE.MeshBasicMaterial({
+          color: gr.kind === 'gas' ? 0x84cc16 : 0xcbd5e1,
+          transparent: true,
+          opacity: gr.kind === 'gas' ? 0.34 : 0.62,
+          depthWrite: false,
+        });
+        const puff = new THREE.Mesh(this.cloudPuffGeo, mat);
+        puff.position.set(Math.cos(ang) * r, 0.7 + Math.random() * 1.1, Math.sin(ang) * r);
+        puff.scale.setScalar(1.1 + Math.random() * 0.7);
+        group.add(puff);
+      }
+      this.scene.add(group);
+      this.clouds.push({
+        group,
+        pos: gr.pos.clone(),
+        radius: gr.radius,
+        life: gr.kind === 'gas' ? 8.5 : 10.5,
+        maxLife: gr.kind === 'gas' ? 8.5 : 10.5,
+        kind: gr.kind,
+        tickAccum: 0,
+        ownerTeam: gr.ownerTeam,
+        ownerName: gr.ownerName,
+        weaponName: gr.weaponName,
+      });
+      return;
+    }
+
+    if (gr.kind === 'flash') {
+      let playerBlind = 0;
+      if (pDist < gr.radius) {
+        const toFlash = _vecA.copy(gr.pos).sub(this.camera.position).normalize();
+        const look = _vecB.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+        const dot = Math.max(0, look.dot(toFlash));
+        playerBlind = (1 - pDist / gr.radius) * (0.25 + dot * 0.85);
+        this.flashAlpha = Math.max(this.flashAlpha, Math.min(1, playerBlind * 1.25));
+      }
+      soundEngine.playFlashbang(playerBlind);
+      for (const bot of this.bots) {
+        if (!bot.alive || bot.team === gr.ownerTeam) continue;
+        const d = bot.pos.distanceTo(gr.pos);
+        if (d < gr.radius) {
+          bot.blindTimer = Math.max(bot.blindTimer, 3.2 * (1 - d / gr.radius));
+          bot.state = 'blinded';
+        }
+      }
+      return;
+    }
+
+    soundEngine.playExplosion(Math.max(0.15, 1 - pDist / 65));
+    this.screenShake = Math.min(1, this.screenShake + Math.max(0, 1 - pDist / 26) * 0.9);
+    this.spawnBurst(gr.pos, this.sparkMat, 22, 10.5);
+    this.spawnBurst(gr.pos, this.dustPuffMat, 16, 6.2);
+
+    let killedAny = false;
+    let hitAny = false;
+    for (const bot of this.bots) {
+      if (!bot.alive || bot.team === gr.ownerTeam) continue;
+      const d = bot.pos.distanceTo(gr.pos);
+      if (d < gr.radius) {
+        hitAny = true;
+        const dmg = Math.round(gr.damage * (1 - d / gr.radius));
+        if (this.damageBot(bot, Math.max(12, dmg), gr.ownerName, gr.ownerTeam, gr.weaponName, false)) killedAny = true;
+      }
+    }
+    if (hitAny && gr.ownerName === 'YOU') {
+      this.hitmarkerType = killedAny ? 'kill' : 'hit';
+      soundEngine.playHitmarker(killedAny ? 'kill' : 'hit');
+      this.hitmarkerTimer = 0.28;
+    }
   }
 
   private intersectSphere(orig: THREE.Vector3, dir: THREE.Vector3, cx: number, cy: number, cz: number, r: number): number | null {
@@ -1991,8 +2573,9 @@ export class ShanghaiFpsEngine {
   }
 
   private emitHud() {
+    if (this.disposed) return;
     const spec = WEAPONS[this.currentWeapon];
-    const ws = this.weaponStates[this.currentWeapon];
+    const ws = this.getWeaponState(this.currentWeapon);
     const now = performance.now();
     this.killFeed = this.killFeed.filter((k) => now - k.timestamp < 7000);
 
@@ -2029,6 +2612,15 @@ export class ShanghaiFpsEngine {
     }
 
     const crosshairGap = Math.round(Math.max(4, Math.min(44, this.computeCurrentSpread() * 540)));
+    const lethalWs = this.getWeaponState(this.loadout.lethal);
+    const tacWs = this.getWeaponState(this.loadout.tactical);
+    const slotCounts: Record<WeaponSlot, number> = {
+      1: this.getWeaponState(this.loadout.primary).ammo,
+      2: this.getWeaponState(this.loadout.secondary).ammo,
+      3: 1,
+      4: lethalWs.ammo + lethalWs.reserve,
+      5: tacWs.ammo + tacWs.reserve,
+    };
 
     this.onHudUpdate({
       phase: this.phase,
@@ -2043,19 +2635,25 @@ export class ShanghaiFpsEngine {
       alive: this.playerAlive,
       respawnTimer: Math.max(0, this.playerRespawnTimer),
       weaponId: this.currentWeapon,
+      activeSlot: this.activeSlot,
+      loadout: { ...this.loadout },
+      slotCounts,
       ammo: ws.ammo,
       reserve: ws.reserve,
       reloading: this.reloadTimer > 0,
-      reloadProgress: this.reloadTimer > 0 ? 1 - this.reloadTimer / spec.reloadTime : 0,
+      reloadProgress: this.reloadTimer > 0 && spec.reloadTime > 0 ? 1 - this.reloadTimer / spec.reloadTime : 0,
       scoped: this.scopeStage > 0,
       scopeStage: this.scopeStage,
       crouched: this.crouched || Boolean(this.keys['ControlLeft'] || this.keys['ControlRight']),
       walking: Boolean(this.keys['ShiftLeft'] || this.keys['ShiftRight']),
+      sprinting: this.sprinting,
       airborne: !this.grounded,
       crosshairGap,
       hitmarkerType: this.hitmarkerType,
       damageFlash: this.damageFlash,
       damageAngle: this.damageAngle,
+      flashAlpha: this.flashAlpha,
+      gasAlpha: this.gasAlpha,
       alphaScore: this.alphaScore,
       bravoScore: this.bravoScore,
       scoreLimit: SCORE_LIMIT,

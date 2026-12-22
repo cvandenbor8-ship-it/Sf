@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Crosshair, Shield, Skull } from 'lucide-react';
-import { WEAPON_ORDER, WEAPONS, type HudSnapshot } from '../game/types';
+import { WEAPONS, getLoadoutSlots, type HudSnapshot } from '../game/types';
 
 function formatClock(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -30,8 +30,11 @@ export function Hud({ snap, touchMode = false }: { snap: HudSnapshot; touchMode?
     };
   }, []);
 
-  const spec = WEAPONS[snap.weaponId];
-  const isPsgScoped = spec.hasScope && snap.scoped && snap.alive;
+  const spec = WEAPONS[snap.weaponId] ?? Object.values(WEAPONS)[0];
+  const isScoped = spec.hasScope && snap.scoped && snap.alive;
+  const isMelee = spec.category === 'melee';
+  const isThrowable = Boolean(spec.throwKind);
+  const isGoldActive = spec.finish === 'gold' || spec.id === 'golden_uzi';
 
   // Radar helper projection (percentage-based so radar scales smoothly on mobile)
   const b = snap.radarBounds;
@@ -55,8 +58,28 @@ export function Hud({ snap, touchMode = false }: { snap: HudSnapshot; touchMode?
         />
       )}
 
-      {/* PSG-1 2-Stage Tactical Sniper Scope */}
-      {isPsgScoped && (
+      {/* VX Gas chemical vignette */}
+      {snap.gasAlpha > 0.02 && (
+        <div
+          className="fixed inset-0 transition-opacity duration-100"
+          style={{
+            opacity: snap.gasAlpha,
+            background:
+              'radial-gradient(circle at center, rgba(132, 204, 22, 0.14) 0%, rgba(101, 163, 13, 0.42) 65%, rgba(54, 83, 20, 0.72) 100%)',
+          }}
+        />
+      )}
+
+      {/* Flashbang whiteout */}
+      {snap.flashAlpha > 0.01 && (
+        <div
+          className="fixed inset-0 bg-[#fafbf7]"
+          style={{ opacity: Math.min(1, snap.flashAlpha) }}
+        />
+      )}
+
+      {/* 2-Stage Tactical Sniper Scope */}
+      {isScoped && (
         <div className="fixed inset-0 flex items-center justify-center">
           {/* Dark vignette surround */}
           <div
@@ -86,13 +109,13 @@ export function Hud({ snap, touchMode = false }: { snap: HudSnapshot; touchMode?
           ))}
           <div className="fixed h-1.5 w-1.5 rounded-full bg-red-500" />
           <div className="font-mono-tech fixed bottom-[21vh] text-[11px] font-semibold tracking-widest text-amber-400/90">
-            PSG-1 // {snap.scopeStage === 2 ? '4.0×' : '2.0×'}
+            {spec.name.toUpperCase()} // {snap.scopeStage === 2 ? '4.0×' : '2.0×'}
           </div>
         </div>
       )}
 
       {/* Dynamic Classic Emerald Crosshair (when not scoped) */}
-      {snap.alive && !isPsgScoped && (
+      {snap.alive && !isScoped && (
         <div className="fixed inset-0 flex items-center justify-center">
           <div className="relative h-0 w-0">
             {/* Center dot */}
@@ -311,7 +334,17 @@ export function Hud({ snap, touchMode = false }: { snap: HudSnapshot; touchMode?
             </div>
           </div>
           <div className="mt-2 hidden items-center gap-3 font-mono-tech text-[9px] tracking-wider text-stone-400 sm:flex">
-            <span>{snap.crouched ? 'CROUCH' : snap.walking ? 'SILENT WALK' : snap.airborne ? 'AIRBORNE' : 'STAND'}</span>
+            <span>
+              {snap.crouched
+                ? 'CROUCH'
+                : snap.sprinting
+                  ? 'SPRINT'
+                  : snap.walking
+                    ? 'SILENT WALK'
+                    : snap.airborne
+                      ? 'AIRBORNE'
+                      : 'STAND'}
+            </span>
             <span className="text-stone-600">|</span>
             <span>{snap.speedKmh} KM/H</span>
           </div>
@@ -320,22 +353,30 @@ export function Hud({ snap, touchMode = false }: { snap: HudSnapshot; touchMode?
 
       {/* Bottom-Right Weapon & Ammo Readout */}
       <div className="fixed bottom-2 right-2 flex flex-col items-end gap-1.5 sm:bottom-5 sm:right-5">
-        {/* Compact Weapon Slot Strip (hidden on touch mode where MobileControls renders interactive slots) */}
+        {/* Compact 5-Slot Loadout Strip (hidden on touch mode where MobileControls renders interactive slots) */}
         {!touchMode && (
           <div className="hidden gap-1 sm:flex">
-            {WEAPON_ORDER.map((id) => {
+            {getLoadoutSlots(snap.loadout).map(({ slot, id }) => {
               const w = WEAPONS[id];
-              const active = id === snap.weaponId;
+              const active = slot === snap.activeSlot;
+              const isGold = w?.finish === 'gold' || id === 'golden_uzi';
+              const isThrow = Boolean(w?.throwKind);
+              const count = snap.slotCounts?.[slot];
               return (
                 <div
-                  key={id}
+                  key={slot}
                   className={`border px-2 py-0.5 font-mono-tech text-[10px] tracking-wide ${
                     active
-                      ? 'border-amber-400/80 bg-amber-500/20 font-semibold text-amber-300'
-                      : 'border-white/10 bg-[#0e1318]/80 text-stone-400'
+                      ? isGold
+                        ? 'border-yellow-400 bg-[#1c1604]/92 font-semibold text-yellow-300'
+                        : 'border-amber-400 bg-[#1d1405]/92 font-semibold text-amber-300'
+                      : isGold
+                        ? 'border-yellow-500/45 bg-[#0e1318]/90 text-yellow-300/85'
+                        : 'border-white/15 bg-[#0e1318]/88 text-stone-300'
                   }`}
                 >
-                  {w.slot} {w.shortName}
+                  {slot} {w?.shortName ?? id}
+                  {isThrow && typeof count === 'number' ? ` ×${count}` : ''}
                 </div>
               );
             })}
@@ -343,20 +384,45 @@ export function Hud({ snap, touchMode = false }: { snap: HudSnapshot; touchMode?
         )}
 
         {/* Active Ammo Box */}
-        <div className="min-w-[82px] border border-white/15 bg-[#0e1318]/90 px-2 py-1.5 text-right sm:min-w-[168px] sm:px-4 sm:py-2">
-          <div className="truncate font-mono-tech text-[8px] font-semibold tracking-wider text-amber-400 sm:text-[10px] sm:tracking-widest">
+        <div
+          className={`min-w-[82px] border bg-[#0e1318]/90 px-2 py-1.5 text-right sm:min-w-[176px] sm:px-4 sm:py-2 ${
+            isGoldActive ? 'border-yellow-400/60' : 'border-white/15'
+          }`}
+        >
+          <div
+            className={`truncate font-mono-tech text-[8px] font-semibold tracking-wider sm:text-[10px] sm:tracking-widest ${
+              isGoldActive ? 'text-yellow-300' : 'text-amber-400'
+            }`}
+          >
             <span className="sm:hidden">{spec.shortName}</span>
             <span className="hidden sm:inline">{spec.name}</span>
           </div>
           <div className="flex items-baseline justify-end gap-1 sm:gap-1.5">
-            <span
-              className={`font-display-tactical text-2xl font-bold leading-none sm:text-5xl ${
-                snap.ammo <= Math.ceil(spec.magSize * 0.25) ? 'text-red-400' : 'text-white'
-              }`}
-            >
-              {snap.ammo}
-            </span>
-            <span className="font-mono-tech text-[10px] text-stone-400 sm:text-sm">/ {snap.reserve}</span>
+            {isMelee ? (
+              <span className="font-display-tactical text-2xl font-bold leading-none text-white sm:text-5xl">
+                ∞
+              </span>
+            ) : isThrowable ? (
+              <>
+                <span className="font-display-tactical text-2xl font-bold leading-none text-white sm:text-5xl">
+                  {snap.slotCounts?.[snap.activeSlot] ?? snap.ammo}
+                </span>
+                <span className="font-mono-tech text-[10px] text-stone-400 sm:text-sm">LEFT</span>
+              </>
+            ) : (
+              <>
+                <span
+                  className={`font-display-tactical text-2xl font-bold leading-none sm:text-5xl ${
+                    snap.ammo <= Math.ceil(spec.magSize * 0.25) ? 'text-red-400' : 'text-white'
+                  }`}
+                >
+                  {snap.ammo}
+                </span>
+                <span className="font-mono-tech text-[10px] text-stone-400 sm:text-sm">
+                  / {snap.reserve}
+                </span>
+              </>
+            )}
           </div>
           {snap.reloading && (
             <div className="mt-1 h-1 w-full bg-white/15 sm:mt-1.5">

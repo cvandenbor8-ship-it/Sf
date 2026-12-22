@@ -4,6 +4,7 @@ interface MenuOverlayProps {
   snap: HudSnapshot;
   touchEnabled: boolean;
   onToggleTouch: () => void;
+  onOpenArmory: () => void;
   onStart: (mode: GameMode) => void;
   onResume: () => void;
   onReturnMenu: () => void;
@@ -16,6 +17,7 @@ export function MenuOverlay({
   snap,
   touchEnabled,
   onToggleTouch,
+  onOpenArmory,
   onStart,
   onResume,
   onReturnMenu,
@@ -54,7 +56,7 @@ export function MenuOverlay({
             SF <span className="text-amber-400">:</span> SHANGHAI
           </h1>
           <p className="mt-3 max-w-md font-mono-tech text-xs leading-relaxed text-stone-300">
-            Tactical first-person skirmish built directly on the classic Shanghai dockyard map with M4A1, AK-74, PSG-1, and step-stop gunplay.
+            Tactical first-person skirmish on the Shanghai dockyard map featuring 91 weapons, Golden UZI, melee blades, flashbangs, VX gas, and snappy movement.
           </p>
         </div>
 
@@ -122,6 +124,14 @@ export function MenuOverlay({
             MOBILE TOUCH CONTROLS: {touchEnabled ? 'ON' : 'OFF'}
           </button>
 
+          {/* Armory Loadout CTA */}
+          <button
+            onClick={onOpenArmory}
+            className="cursor-pointer border border-yellow-400/80 bg-[#0d1217]/88 px-6 py-2.5 font-display-tactical text-xl font-bold uppercase tracking-[0.16em] text-yellow-300 transition-colors hover:bg-yellow-500/20"
+          >
+            ARMORY &amp; LOADOUT (91)
+          </button>
+
           {/* Deploy CTA */}
           <button
             onClick={() => onStart(snap.mode)}
@@ -135,9 +145,11 @@ export function MenuOverlay({
             <span><strong className="text-stone-200">WASD</strong> MOVE</span>
             <span><strong className="text-stone-200">SPACE</strong> JUMP</span>
             <span><strong className="text-stone-200">CTRL/C</strong> CROUCH</span>
-            <span><strong className="text-stone-200">SHIFT</strong> WALK</span>
-            <span><strong className="text-stone-200">1-4 / Q</strong> WEAPONS</span>
-            <span><strong className="text-stone-200">RMB</strong> SCOPE/ADS</span>
+            <span><strong className="text-stone-200">SHIFT</strong> SPRINT</span>
+            <span><strong className="text-stone-200">1-5 / Q</strong> SLOTS</span>
+            <span><strong className="text-stone-200">G</strong> GRENADE</span>
+            <span><strong className="text-stone-200">B</strong> ARMORY</span>
+            <span><strong className="text-stone-200">RMB</strong> SCOPE/HEAVY</span>
             <span><strong className="text-stone-200">R</strong> RELOAD</span>
             <span><strong className="text-stone-200">TAB</strong> SCORE</span>
           </div>
@@ -162,6 +174,13 @@ export function MenuOverlay({
             className="cursor-pointer bg-amber-500 py-2.5 font-display-tactical text-xl font-bold uppercase tracking-[0.18em] text-[#0c1015] hover:bg-amber-400"
           >
             RESUME
+          </button>
+
+          <button
+            onClick={onOpenArmory}
+            className="cursor-pointer border border-yellow-400/70 bg-yellow-500/15 py-2 font-mono-tech text-xs font-semibold tracking-wider text-yellow-300 hover:bg-yellow-500/25"
+          >
+            ARMORY / LOADOUT
           </button>
 
           {/* Graphics comparison toggle inside pause */}

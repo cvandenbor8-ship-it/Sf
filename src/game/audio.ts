@@ -151,124 +151,166 @@ class SoundEngine {
     this.ambientGain = gain;
   }
 
-  public playShot(weapon: WeaponId, distanceFactor = 1) {
+  public playShot(weaponOrProfile: string, distanceFactor = 1) {
     if (this.muted || !this.ctx || !this.noiseBuffer || !this.compressor) return;
     const now = this.ctx.currentTime;
     const vol = Math.max(0.05, Math.min(1, distanceFactor));
-    const jitter = 0.96 + Math.random() * 0.08; // organic per-shot pitch variation
+    const jitter = 0.96 + Math.random() * 0.08;
+
+    let profile = weaponOrProfile;
+    if (weaponOrProfile === 'm4a1') profile = 'ar';
+    else if (weaponOrProfile === 'ak74') profile = 'ak';
+    else if (weaponOrProfile === 'psg1') profile = 'sniper';
+    else if (weaponOrProfile === 'm92f') profile = 'pistol';
 
     const bus = this.ctx.createGain();
     bus.gain.value = vol;
     bus.connect(this.compressor);
 
-    // Send outdoor tail to harbor reverb
+    const isHeavy = profile === 'sniper' || profile === 'heavy_sniper';
+    const isSuppressed = profile === 'suppressed';
+    const isShotgun = profile === 'shotgun';
+
     if (this.reverbSend) {
       const revTap = this.ctx.createGain();
-      revTap.gain.value = weapon === 'psg1' ? 1.15 : weapon === 'ak74' ? 0.65 : 0.48;
+      revTap.gain.value = isSuppressed ? 0.14 : isHeavy ? 1.2 : isShotgun ? 0.95 : profile === 'ak' ? 0.65 : 0.45;
       bus.connect(revTap);
       revTap.connect(this.reverbSend);
     }
 
-    // Layer 1: Supersonic muzzle crack (high-pass transient snap)
     const crack = this.ctx.createBufferSource();
     crack.buffer = this.noiseBuffer;
     const crackHp = this.ctx.createBiquadFilter();
     crackHp.type = 'highpass';
-    crackHp.frequency.setValueAtTime((weapon === 'psg1' ? 1400 : 2200) * jitter, now);
+    crackHp.frequency.setValueAtTime((isHeavy ? 1300 : isSuppressed ? 2900 : 2100) * jitter, now);
     const crackGain = this.ctx.createGain();
-    crackGain.gain.setValueAtTime(weapon === 'm92f' ? 0.38 : 0.62, now);
-    crackGain.gain.exponentialRampToValueAtTime(0.001, now + (weapon === 'psg1' ? 0.08 : 0.036));
+    crackGain.gain.setValueAtTime(isSuppressed ? 0.18 : profile === 'pistol' ? 0.36 : 0.62, now);
+    crackGain.gain.exponentialRampToValueAtTime(0.001, now + (isHeavy ? 0.09 : isSuppressed ? 0.024 : 0.038));
     crack.connect(crackHp);
     crackHp.connect(crackGain);
     crackGain.connect(bus);
     crack.start(now);
-    crack.stop(now + 0.1);
+    crack.stop(now + 0.11);
 
-    // Layer 2: Propellant blast body (resonant swept noise)
     const body = this.ctx.createBufferSource();
     body.buffer = this.noiseBuffer;
     const bodyFilt = this.ctx.createBiquadFilter();
     const bodyGain = this.ctx.createGain();
-
-    // Layer 3: Chest-thumping sub punch oscillator
     const sub = this.ctx.createOscillator();
     const subGain = this.ctx.createGain();
 
-    // Layer 4: Delayed metallic bolt / slide clack
-    const hasBolt = distanceFactor > 0.65;
-    if (weapon === 'm4a1') {
+    if (isSuppressed) {
       bodyFilt.type = 'bandpass';
-      bodyFilt.frequency.setValueAtTime(1450 * jitter, now);
-      bodyFilt.frequency.exponentialRampToValueAtTime(320, now + 0.13);
-      bodyFilt.Q.value = 0.72;
-      bodyGain.gain.setValueAtTime(0.68, now);
-      bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-
-      sub.type = 'triangle';
-      sub.frequency.setValueAtTime(190 * jitter, now);
-      sub.frequency.exponentialRampToValueAtTime(44, now + 0.085);
-      subGain.gain.setValueAtTime(0.55, now);
-      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-    } else if (weapon === 'ak74') {
-      // Heavy booming 5.45/7.62 punch
-      bodyFilt.type = 'bandpass';
-      bodyFilt.frequency.setValueAtTime(1020 * jitter, now);
-      bodyFilt.frequency.exponentialRampToValueAtTime(210, now + 0.18);
-      bodyFilt.Q.value = 0.62;
-      bodyGain.gain.setValueAtTime(0.82, now);
-      bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
-
+      bodyFilt.frequency.setValueAtTime(1600 * jitter, now);
+      bodyFilt.frequency.exponentialRampToValueAtTime(420, now + 0.055);
+      bodyFilt.Q.value = 1.2;
+      bodyGain.gain.setValueAtTime(0.26, now);
+      bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(165 * jitter, now);
+      sub.frequency.exponentialRampToValueAtTime(52, now + 0.05);
+      subGain.gain.setValueAtTime(0.24, now);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    } else if (profile === 'heavy_sniper') {
+      bodyFilt.type = 'lowpass';
+      bodyFilt.frequency.setValueAtTime(3600 * jitter, now);
+      bodyFilt.frequency.exponentialRampToValueAtTime(140, now + 0.62);
+      bodyGain.gain.setValueAtTime(1.0, now);
+      bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
       sub.type = 'sawtooth';
-      sub.frequency.setValueAtTime(155 * jitter, now);
-      sub.frequency.exponentialRampToValueAtTime(36, now + 0.125);
-      subGain.gain.setValueAtTime(0.58, now);
-      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-    } else if (weapon === 'psg1') {
-      // Thunderous sniper cannon blast
+      sub.frequency.setValueAtTime(118 * jitter, now);
+      sub.frequency.exponentialRampToValueAtTime(22, now + 0.36);
+      subGain.gain.setValueAtTime(0.85, now);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    } else if (profile === 'sniper') {
       bodyFilt.type = 'lowpass';
       bodyFilt.frequency.setValueAtTime(3200 * jitter, now);
       bodyFilt.frequency.exponentialRampToValueAtTime(180, now + 0.48);
       bodyGain.gain.setValueAtTime(0.95, now);
       bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
-
       sub.type = 'sawtooth';
       sub.frequency.setValueAtTime(132 * jitter, now);
       sub.frequency.exponentialRampToValueAtTime(26, now + 0.28);
       subGain.gain.setValueAtTime(0.75, now);
       subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.31);
-    } else {
-      // Crisp tactical 9mm M92F pop
+    } else if (isShotgun) {
+      bodyFilt.type = 'lowpass';
+      bodyFilt.frequency.setValueAtTime(2600 * jitter, now);
+      bodyFilt.frequency.exponentialRampToValueAtTime(190, now + 0.32);
+      bodyGain.gain.setValueAtTime(0.94, now);
+      bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      sub.type = 'triangle';
+      sub.frequency.setValueAtTime(142 * jitter, now);
+      sub.frequency.exponentialRampToValueAtTime(30, now + 0.18);
+      subGain.gain.setValueAtTime(0.82, now);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    } else if (profile === 'ak' || profile === 'mg' || profile === 'revolver') {
+      bodyFilt.type = 'bandpass';
+      bodyFilt.frequency.setValueAtTime((profile === 'revolver' ? 1280 : 1020) * jitter, now);
+      bodyFilt.frequency.exponentialRampToValueAtTime(210, now + 0.19);
+      bodyFilt.Q.value = 0.62;
+      bodyGain.gain.setValueAtTime(0.82, now);
+      bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      sub.type = 'sawtooth';
+      sub.frequency.setValueAtTime(155 * jitter, now);
+      sub.frequency.exponentialRampToValueAtTime(36, now + 0.125);
+      subGain.gain.setValueAtTime(0.58, now);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    } else if (profile === 'smg' || profile === 'gatling') {
+      bodyFilt.type = 'bandpass';
+      bodyFilt.frequency.setValueAtTime((profile === 'gatling' ? 1180 : 1780) * jitter, now);
+      bodyFilt.frequency.exponentialRampToValueAtTime(380, now + 0.085);
+      bodyFilt.Q.value = 0.85;
+      bodyGain.gain.setValueAtTime(profile === 'gatling' ? 0.52 : 0.48, now);
+      bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      sub.type = 'triangle';
+      sub.frequency.setValueAtTime((profile === 'gatling' ? 150 : 210) * jitter, now);
+      sub.frequency.exponentialRampToValueAtTime(52, now + 0.06);
+      subGain.gain.setValueAtTime(0.42, now);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    } else if (profile === 'pistol') {
       bodyFilt.type = 'bandpass';
       bodyFilt.frequency.setValueAtTime(1950 * jitter, now);
       bodyFilt.frequency.exponentialRampToValueAtTime(480, now + 0.095);
       bodyFilt.Q.value = 0.9;
       bodyGain.gain.setValueAtTime(0.52, now);
       bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-
       sub.type = 'triangle';
       sub.frequency.setValueAtTime(235 * jitter, now);
       sub.frequency.exponentialRampToValueAtTime(62, now + 0.06);
       subGain.gain.setValueAtTime(0.38, now);
       subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    } else {
+      bodyFilt.type = 'bandpass';
+      bodyFilt.frequency.setValueAtTime(1450 * jitter, now);
+      bodyFilt.frequency.exponentialRampToValueAtTime(320, now + 0.13);
+      bodyFilt.Q.value = 0.72;
+      bodyGain.gain.setValueAtTime(0.68, now);
+      bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      sub.type = 'triangle';
+      sub.frequency.setValueAtTime(190 * jitter, now);
+      sub.frequency.exponentialRampToValueAtTime(44, now + 0.085);
+      subGain.gain.setValueAtTime(0.55, now);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
     }
 
     body.connect(bodyFilt);
     bodyFilt.connect(bodyGain);
     bodyGain.connect(bus);
     body.start(now);
-    body.stop(now + 0.55);
+    body.stop(now + 0.72);
 
     sub.connect(subGain);
     subGain.connect(bus);
     sub.start(now);
-    sub.stop(now + 0.35);
+    sub.stop(now + 0.45);
 
-    if (hasBolt) {
-      const boltDelay = now + (weapon === 'psg1' ? 0.055 : 0.032);
+    if (distanceFactor > 0.65 && !isSuppressed) {
+      const boltDelay = now + (isHeavy ? 0.055 : 0.032);
       const bolt = this.ctx.createOscillator();
       const bGain = this.ctx.createGain();
       bolt.type = 'square';
-      bolt.frequency.setValueAtTime((weapon === 'ak74' ? 1480 : 1920) * jitter, boltDelay);
+      bolt.frequency.setValueAtTime((profile === 'ak' ? 1480 : 1920) * jitter, boltDelay);
       bolt.frequency.exponentialRampToValueAtTime(420, boltDelay + 0.018);
       bGain.gain.setValueAtTime(0.11, boltDelay);
       bGain.gain.exponentialRampToValueAtTime(0.001, boltDelay + 0.022);
@@ -277,6 +319,158 @@ class SoundEngine {
       bolt.start(boltDelay);
       bolt.stop(boltDelay + 0.026);
     }
+  }
+
+  public playMeleeSwing(heavy = false) {
+    if (this.muted || !this.ctx || !this.noiseBuffer || !this.compressor) return;
+    const now = this.ctx.currentTime;
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(heavy ? 620 : 1150, now);
+    bp.frequency.exponentialRampToValueAtTime(heavy ? 240 : 420, now + (heavy ? 0.2 : 0.12));
+    bp.Q.value = 1.4;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.01, now);
+    g.gain.linearRampToValueAtTime(heavy ? 0.28 : 0.2, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.22 : 0.14));
+    n.connect(bp);
+    bp.connect(g);
+    g.connect(this.compressor);
+    n.start(now);
+    n.stop(now + 0.24);
+  }
+
+  public playMeleeHit() {
+    if (this.muted || !this.ctx || !this.noiseBuffer || !this.compressor) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(280, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.1);
+    g.gain.setValueAtTime(0.32, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.connect(g);
+    g.connect(this.compressor);
+    osc.start(now);
+    osc.stop(now + 0.12);
+  }
+
+  public playPinPull() {
+    if (this.muted || !this.ctx || !this.compressor) return;
+    const now = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(2600, now);
+    o.frequency.exponentialRampToValueAtTime(4100, now + 0.055);
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    o.connect(g);
+    g.connect(this.compressor);
+    o.start(now);
+    o.stop(now + 0.08);
+  }
+
+  public playGrenadeBounce(vol = 0.2) {
+    if (this.muted || !this.ctx || !this.compressor) return;
+    const now = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(980 + Math.random() * 240, now);
+    o.frequency.exponentialRampToValueAtTime(280, now + 0.045);
+    g.gain.setValueAtTime(Math.min(0.28, vol), now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    o.connect(g);
+    g.connect(this.compressor);
+    o.start(now);
+    o.stop(now + 0.06);
+  }
+
+  public playExplosion(distanceFactor = 1) {
+    if (this.muted || !this.ctx || !this.noiseBuffer || !this.compressor) return;
+    const now = this.ctx.currentTime;
+    const vol = Math.max(0.08, Math.min(1, distanceFactor));
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(920, now);
+    lp.frequency.exponentialRampToValueAtTime(95, now + 1.15);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.95 * vol, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 1.25);
+    n.connect(lp);
+    lp.connect(ng);
+    ng.connect(this.compressor);
+    if (this.reverbSend) ng.connect(this.reverbSend);
+    n.start(now);
+    n.stop(now + 1.3);
+
+    const sub = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(95, now);
+    sub.frequency.exponentialRampToValueAtTime(20, now + 0.52);
+    sg.gain.setValueAtTime(0.85 * vol, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+    sub.connect(sg);
+    sg.connect(this.compressor);
+    sub.start(now);
+    sub.stop(now + 0.6);
+  }
+
+  public playFlashbang(blindStrength = 1) {
+    if (this.muted || !this.ctx || !this.noiseBuffer || !this.compressor) return;
+    const now = this.ctx.currentTime;
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 1800;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.85, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+    n.connect(hp);
+    hp.connect(ng);
+    ng.connect(this.compressor);
+    n.start(now);
+    n.stop(now + 0.28);
+
+    if (blindStrength > 0.15) {
+      const ring = this.ctx.createOscillator();
+      const rg = this.ctx.createGain();
+      ring.type = 'sine';
+      ring.frequency.value = 3900;
+      rg.gain.setValueAtTime(0.18 * blindStrength, now);
+      rg.gain.exponentialRampToValueAtTime(0.0005, now + 2.4 * blindStrength);
+      ring.connect(rg);
+      rg.connect(this.compressor);
+      ring.start(now);
+      ring.stop(now + 2.5 * blindStrength);
+    }
+  }
+
+  public playGasHiss() {
+    if (this.muted || !this.ctx || !this.noiseBuffer || !this.compressor) return;
+    const now = this.ctx.currentTime;
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 2600;
+    bp.Q.value = 0.8;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 1.1);
+    n.connect(bp);
+    bp.connect(g);
+    g.connect(this.compressor);
+    n.start(now);
+    n.stop(now + 1.15);
   }
 
   public playShellBounce() {

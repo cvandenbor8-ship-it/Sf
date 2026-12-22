@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react';
 import { Crosshair, RotateCw } from 'lucide-react';
-import { WEAPON_ORDER, WEAPONS, type WeaponId } from '../game/types';
+import { WEAPONS, getLoadoutSlots, type LoadoutState, type WeaponSlot } from '../game/types';
 
 interface MobileControlsProps {
-  activeWeapon: WeaponId;
+  activeSlot: WeaponSlot;
+  loadout: LoadoutState;
+  slotCounts: Record<WeaponSlot, number>;
   scoped: boolean;
   crouched: boolean;
   onMove: (x: number, y: number) => void;
@@ -13,12 +15,14 @@ interface MobileControlsProps {
   onCrouch: () => void;
   onScope: () => void;
   onReload: () => void;
-  onSelectWeapon: (id: WeaponId) => void;
+  onSelectSlot: (slot: WeaponSlot) => void;
   onPause: () => void;
 }
 
 export function MobileControls({
-  activeWeapon,
+  activeSlot,
+  loadout,
+  slotCounts,
   scoped,
   crouched,
   onMove,
@@ -28,7 +32,7 @@ export function MobileControls({
   onCrouch,
   onScope,
   onReload,
-  onSelectWeapon,
+  onSelectSlot,
   onPause,
 }: MobileControlsProps) {
   const [joyOffset, setJoyOffset] = useState({ x: 0, y: 0 });
@@ -151,26 +155,34 @@ export function MobileControls({
         />
       </div>
 
-      {/* Bottom-center tappable weapon strip for quick mobile switching */}
+      {/* Bottom-center tappable 5-slot weapon strip for quick mobile switching */}
       <div className="pointer-events-auto fixed bottom-2 left-1/2 flex -translate-x-1/2 gap-1 sm:bottom-5 sm:gap-1.5">
-        {WEAPON_ORDER.map((id) => {
+        {getLoadoutSlots(loadout).map(({ slot, id }) => {
           const w = WEAPONS[id];
-          const active = id === activeWeapon;
+          const active = slot === activeSlot;
+          const isGold = w?.finish === 'gold' || id === 'golden_uzi';
+          const isThrow = Boolean(w?.throwKind);
+          const count = slotCounts?.[slot];
           return (
             <button
-              key={id}
+              key={slot}
               type="button"
               onTouchStart={(e) => {
                 e.stopPropagation();
-                onSelectWeapon(id);
+                onSelectSlot(slot);
               }}
               className={`border px-1.5 py-1.5 font-mono-tech text-[9px] font-semibold tracking-wide sm:px-2.5 sm:text-[10px] sm:tracking-wider ${
                 active
-                  ? 'border-amber-400 bg-amber-500/30 text-amber-200'
-                  : 'border-white/20 bg-[#0d1217]/80 text-stone-300'
+                  ? isGold
+                    ? 'border-yellow-400 bg-yellow-500/30 text-yellow-200'
+                    : 'border-amber-400 bg-amber-500/30 text-amber-200'
+                  : isGold
+                    ? 'border-yellow-500/45 bg-[#0d1217]/80 text-yellow-300/85'
+                    : 'border-white/20 bg-[#0d1217]/80 text-stone-300'
               }`}
             >
-              {w.shortName}
+              {w?.shortName ?? id}
+              {isThrow && typeof count === 'number' ? `×${count}` : ''}
             </button>
           );
         })}
