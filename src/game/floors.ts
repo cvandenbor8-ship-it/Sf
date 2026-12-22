@@ -85,7 +85,7 @@ function finalizeTileTex(canvas: HTMLCanvasElement, isColor: boolean, aniso: num
   tex.wrapT = THREE.RepeatWrapping;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = Math.min(16, aniso);
+  tex.anisotropy = Math.min(4, aniso);
   tex.needsUpdate = true;
   return tex;
 }
@@ -214,79 +214,316 @@ function createWarehouseConcreteMaterial(aniso: number): THREE.MeshStandardMater
 }
 
 /**
- * Generates seamless 1024×1024 warm taupe-grey commercial office floor tiles
- * matching classic Shanghai average tone rgb(133, 123, 117) with crisp grout joints.
+ * Generates seamless 1024×1024 grimy, dark, heavily rusted industrial perforated steel plank grating
+ * PBR maps (map, bumpMap, roughnessMap, metalnessMap) modeled on the user's mezzanine decking
+ * reference photos: parallel longitudinal steel planks with deep recessed drainage channels,
+ * staggered rows of paired oval drainage slots with raised punched lips, anti-slip embossed dimples,
+ * and a transverse bolted steel splice/joiner strip — weathered with heavy iron-oxide rust,
+ * dark grease/oil stains, soot, and scuffed worn edges on high-traffic ribs.
  */
-function createOfficeTileMaterial(aniso: number): THREE.MeshStandardMaterial {
+function createWarehouseSteelGratingMaterial(aniso: number): THREE.MeshStandardMaterial {
   const size = 1024;
   const [ac, a] = makeCanvas(size, size);
   const [bc, b] = makeCanvas(size, size);
   const [rc, r] = makeCanvas(size, size);
+  const [mc, m] = makeCanvas(size, size);
 
   const aImg = a.createImageData(size, size);
   const bImg = b.createImageData(size, size);
   const rImg = r.createImageData(size, size);
+  const mImg = m.createImageData(size, size);
   const ad = aImg.data;
   const bd = bImg.data;
   const rd = rImg.data;
+  const md = mImg.data;
 
-  const tiles = 4;
+  const planks = 6; // 6 steel decking planks across ~2.78m tile (~0.46m wide each)
+  const plankW = size / planks;
+  const gapHalf = 7.5; // Dark shadow gap between planks (15px wide channel)
+  const lipBevel = 6.0; // Folded sheet-steel side bevel flanking each gap
+
+  const slotCols = 3; // 3 columns of paired slots per plank
+  const slotRows = 12; // 12 staggered rows along tile length
+  const rowH = size / slotRows;
+  const innerMargin = 19.0;
+  const usableW = plankW - innerMargin * 2;
+  const colW = usableW / slotCols;
+
+  // Transverse solid steel splice/joiner strip centered at y = 0.5
+  const spliceY = size * 0.5;
+  const spliceHalfH = 22.0;
+  const joistButtHalfH = 4.0; // Subtle cross-seam at y = 0 / 1 where plank ends butt
+
+  const smoothstep = (edge0: number, edge1: number, x: number): number => {
+    const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+  };
+
   for (let y = 0; y < size; y++) {
     const v = y / size;
-    const ty = v * tiles;
-    const fy = ty - Math.floor(ty);
-    const row = Math.floor(ty);
-    const distY = Math.min(fy, 1 - fy) * (size / tiles);
+    const distSplice = Math.abs(y - spliceY);
+    const inSplice = distSplice < spliceHalfH;
+    const distButt = Math.min(y, size - y);
 
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      const tx = u * tiles;
-      const fx = tx - Math.floor(tx);
-      const col = Math.floor(tx);
-      const distX = Math.min(fx, 1 - fx) * (size / tiles);
-      const groutDist = Math.min(distX, distY);
-
       const i = (y * size + x) * 4;
-      const tileTone = (hash2(col * 7.3 + 2.1, row * 11.7 - 5.3) - 0.5) * 14.0;
-      const tileWarm = (hash2(col * 3.1 - 8.4, row * 4.9 + 6.2) - 0.5) * 6.0;
-      const nMacro = tileableFbm(u, v, 8, 41.5);
-      const speck = fbm(x * 0.08 + col * 19, y * 0.08 + row * 23);
-      const micro = hash2(x * 1.37 + 3.1, y * 1.29 - 9.4);
 
-      let rr = 135 + tileTone + tileWarm + (nMacro - 0.5) * 16 + (speck - 0.5) * 14 + (micro - 0.5) * 7;
-      let gg = 125 + tileTone + (nMacro - 0.5) * 15 + (speck - 0.5) * 13 + (micro - 0.5) * 7;
-      let bb = 118 + tileTone - tileWarm * 0.6 + (nMacro - 0.5) * 14 + (speck - 0.5) * 12 + (micro - 0.5) * 6;
+      const plankIdx = Math.floor(x / plankW);
+      const localX = x - plankIdx * plankW;
+      const distGap = Math.min(localX, plankW - localX);
 
-      if (micro > 0.965) {
-        rr *= 0.78;
-        gg *= 0.78;
-        bb *= 0.76;
-      }
+      // Multi-scale seamless weathering noise
+      const nMacro = tileableFbm(u, v, 3, 14.7);
+      const nRustBase = tileableFbm(u, v, 5, 67.3);
+      const nRustDetail = tileableFbm(u, v, 14, 109.1);
+      const nOil = tileableFbm(u, v, 4, 211.8);
+      const nStreak = tileableNoise(u, v * 0.25, 24, 33.4);
+      const micro = hash2(x * 1.41 + 5.3, y * 1.33 - 2.7);
+      const plankVar = (hash2(plankIdx * 13.7 + 1.9, 4.3) - 0.5);
+      const plankRustBias = (hash2(plankIdx * 7.1 + 9.2, 17.5) - 0.5) * 0.22;
 
-      let bump = 148 + (speck - 0.5) * 18 + (micro - 0.5) * 10;
-      let rough = 176 + (nMacro - 0.5) * 34 + (micro - 0.5) * 18;
+      // Dark weathered gunmetal steel base (NOT clean silver!)
+      let baseR = 66 + plankVar * 14 + (nMacro - 0.5) * 18 + (nStreak - 0.5) * 12 + (micro - 0.5) * 10;
+      let baseG = 68 + plankVar * 13 + (nMacro - 0.5) * 17 + (nStreak - 0.5) * 11 + (micro - 0.5) * 10;
+      let baseB = 70 + plankVar * 12 + (nMacro - 0.5) * 16 + (nStreak - 0.5) * 10 + (micro - 0.5) * 10;
 
-      if (groutDist < 4.5) {
-        if (groutDist < 2.2) {
-          rr = 76 + (micro - 0.5) * 12;
-          gg = 72 + (micro - 0.5) * 12;
-          bb = 68 + (micro - 0.5) * 12;
-          bump = 26;
-          rough = 244;
+      // Subtle steel brushing lines running along plank length (Y)
+      const brush = (hash2(Math.floor(x * 0.8), 11.1) - 0.5) * 8;
+      baseR += brush * 0.6;
+      baseG += brush * 0.6;
+      baseB += brush * 0.6;
+
+      let bump = 132 + (micro - 0.5) * 12 + (nRustDetail - 0.5) * 18;
+      let rough = 152 + (nMacro - 0.5) * 38 + (micro - 0.5) * 20;
+      let metal = 186 + (nMacro - 0.5) * 30; // ~0.73 bare steel base
+
+      // Compute rust mask (heavier near plank seam channels, splice plate edges, and organic patches)
+      const seamProximity = 1.0 - smoothstep(gapHalf, gapHalf + 38, distGap);
+      const spliceProximity = 1.0 - smoothstep(spliceHalfH, spliceHalfH + 46, distSplice);
+      const buttProximity = 1.0 - smoothstep(joistButtHalfH, joistButtHalfH + 26, distButt);
+      const rawRust =
+        nRustBase * 0.62 +
+        nRustDetail * 0.38 +
+        plankRustBias +
+        seamProximity * 0.28 +
+        spliceProximity * 0.24 +
+        buttProximity * 0.16;
+      let rustMask = smoothstep(0.46, 0.72, rawRust);
+
+      // Feature mask overrides for perforations, raised rims, embossed dimples, and splice strip
+      let isHole = false;
+      let lipBoost = 0;
+      let dimpleBoost = 0;
+      let isSplicePlate = false;
+      let boltShade = 0;
+
+      if (inSplice) {
+        isSplicePlate = true;
+        const edgeDist = spliceHalfH - distSplice;
+        // Raised flat-beveled transverse splice/joiner plate
+        bump = 178 + (micro - 0.5) * 10;
+        baseR = 76 + (nMacro - 0.5) * 18 + (micro - 0.5) * 10;
+        baseG = 77 + (nMacro - 0.5) * 17 + (micro - 0.5) * 10;
+        baseB = 78 + (nMacro - 0.5) * 16 + (micro - 0.5) * 10;
+        // Slight bevel and dark shadow seam along top & bottom edges of splice strip
+        if (edgeDist < 3.5) {
+          const bv = edgeDist / 3.5;
+          baseR *= 0.42 + bv * 0.58;
+          baseG *= 0.42 + bv * 0.58;
+          baseB *= 0.42 + bv * 0.58;
+          bump = 64 + bv * 114;
+          rustMask = Math.max(rustMask, (1 - bv) * 0.78);
+        }
+        // Subtle worn scuffed sheen along center of walkway splice strip
+        const scuffed = smoothstep(0.55, 0.85, nMacro) * 0.5;
+        baseR += scuffed * 22;
+        baseG += scuffed * 22;
+        baseB += scuffed * 20;
+        rough = 140 - scuffed * 30 + (micro - 0.5) * 18;
+        metal = 196;
+
+        // 2 hex bolt/rivet heads per plank on the splice plate
+        for (const bOff of [plankW * 0.28, plankW * 0.72]) {
+          const dBolt = Math.hypot(localX - bOff, y - spliceY);
+          if (dBolt < 11.5) {
+            if (dBolt < 6.8) {
+              // Raised hex bolt head
+              const dome = 1 - (dBolt / 6.8) * 0.35;
+              boltShade = dome;
+              bump = 238 - (dBolt / 6.8) * 28;
+              baseR = 92 * dome;
+              baseG = 84 * dome;
+              baseB = 76 * dome;
+              rough = 158;
+              metal = 165;
+              rustMask = Math.max(rustMask, 0.35);
+            } else {
+              // Dark washer groove + rust ring around bolt
+              const wFade = (dBolt - 6.8) / 4.7;
+              baseR *= 0.52 + wFade * 0.48;
+              baseG *= 0.46 + wFade * 0.54;
+              baseB *= 0.42 + wFade * 0.58;
+              bump = 110 + wFade * 68;
+              rustMask = Math.max(rustMask, 0.82 * (1 - wFade));
+            }
+          }
+        }
+      } else if (distGap < gapHalf + lipBevel) {
+        // Dark recessed shadow channel between planks showing oily subfloor
+        if (distGap < gapHalf) {
+          isHole = true;
+          const subN = 0.5 + (micro - 0.5) * 0.5;
+          baseR = 11 + subN * 8;
+          baseG = 10 + subN * 6;
+          baseB = 9 + subN * 5;
+          bump = 6;
+          rough = 250;
+          metal = 4;
+          rustMask = 0;
         } else {
-          const bevel = (groutDist - 2.2) / 2.3;
-          const sh = 0.84 + bevel * 0.16;
-          rr *= sh;
-          gg *= sh;
-          bb *= sh;
-          bump = 92 + bevel * 56;
-          rough = 212 - bevel * 36;
+          // Bent vertical steel lip edge flanking each gap
+          const t = (distGap - gapHalf) / lipBevel;
+          const shade = 0.52 + t * 0.54;
+          baseR *= shade;
+          baseG *= shade;
+          baseB *= shade;
+          bump = 52 + t * 88;
+          rough = 195 - t * 38;
+          rustMask = Math.max(rustMask, (1 - t) * 0.65);
+        }
+      } else if (distButt < joistButtHalfH) {
+        // Butt seam at tile edge over structural joist
+        const t = distButt / joistButtHalfH;
+        baseR *= 0.38 + t * 0.5;
+        baseG *= 0.36 + t * 0.5;
+        baseB *= 0.34 + t * 0.5;
+        bump = 46 + t * 84;
+        rustMask = Math.max(rustMask, 0.68);
+      } else if (localX >= innerMargin && localX <= plankW - innerMargin) {
+        // Perforated zone: paired oval/rectangular drainage slots & raised anti-slip dimples
+        const colF = (localX - innerMargin) / colW;
+        const colIdx = Math.floor(colF);
+        const cx = (colF - colIdx - 0.5) * colW; // relative to column center
+
+        const rowShift = (colIdx % 2) * (rowH * 0.5);
+        const ryWrap = (y + rowShift) % rowH;
+        const cy = ryWrap - rowH * 0.5;
+
+        // Subtle longitudinal rib groove separating the 3 slot columns
+        const colEdgeDist = colW * 0.5 - Math.abs(cx);
+        if (colEdgeDist < 3.0) {
+          const g = colEdgeDist / 3.0;
+          baseR *= 0.88 + g * 0.12;
+          baseG *= 0.88 + g * 0.12;
+          baseB *= 0.88 + g * 0.12;
+          bump -= (1 - g) * 18;
+        }
+
+        // Paired vertical rounded slots (two side-by-side cutouts matching photo!)
+        const slotDx = Math.abs(Math.abs(cx) - 7.8); // slot centers at x = ±7.8
+        const slotHalfW = 3.7;
+        const slotHalfH = 16.5; // straight body +/- cap radius
+        const dyClamped = Math.max(0, Math.abs(cy) - (slotHalfH - slotHalfW));
+        const slotDist = Math.hypot(slotDx, dyClamped) - slotHalfW;
+
+        if (slotDist < 0) {
+          // Deep dark punched drainage slot revealing dark subfloor below
+          isHole = true;
+          const depthDark = Math.min(1, -slotDist / 2.2);
+          baseR = 14 - depthDark * 5 + (micro - 0.5) * 4;
+          baseG = 12 - depthDark * 5 + (micro - 0.5) * 4;
+          baseB = 11 - depthDark * 4 + (micro - 0.5) * 4;
+          bump = 6;
+          rough = 248;
+          metal = 2;
+          rustMask = 0;
+        } else if (slotDist < 4.5) {
+          // Raised punched lip rim around slot — scuffed steel edge catches light!
+          const lip = 1 - Math.abs(slotDist - 1.6) / 2.9;
+          lipBoost = Math.max(0, lip);
+          bump += lipBoost * 62;
+          // Rust creeps inside slot punched cut-edges where galvanizing broke
+          rustMask = Math.max(rustMask, (1 - slotDist / 4.5) * 0.34);
+        }
+
+        // Raised anti-slip embossed dimple bosses centered vertically between slot pairs
+        const cyDimple = ((y + rowShift + rowH * 0.5) % rowH) - rowH * 0.5;
+        const dDimple = Math.hypot(cx, cyDimple);
+        if (!isHole && dDimple < 7.2) {
+          const dm = 1 - dDimple / 7.2;
+          if (dDimple > 4.2) {
+            // Subtle shadow ring at base of embossed dimple
+            bump -= 22 * (1 - Math.abs(dDimple - 5.7) / 1.5);
+            baseR *= 0.84;
+            baseG *= 0.84;
+            baseB *= 0.84;
+          } else {
+            // Raised worn top of anti-slip button
+            dimpleBoost = Math.min(1, dm * 1.45);
+            bump += dimpleBoost * 52;
+          }
         }
       }
 
-      ad[i] = clampByte(rr);
-      ad[i + 1] = clampByte(gg);
-      ad[i + 2] = clampByte(bb);
+      if (!isHole) {
+        // Apply oxidized iron-oxide rust patches (deep dark burnt sienna -> dusty brown-orange)
+        if (rustMask > 0.01) {
+          const rTone = tileableFbm(u, v, 10, 88.4);
+          const rustR = 82 + rTone * 54 + (micro - 0.5) * 16;
+          const rustG = 38 + rTone * 28 + (micro - 0.5) * 10;
+          const rustB = 19 + rTone * 14 + (micro - 0.5) * 8;
+          const rm = rustMask * 0.90;
+          baseR = baseR * (1 - rm) + rustR * rm;
+          baseG = baseG * (1 - rm) + rustG * rm;
+          baseB = baseB * (1 - rm) + rustB * rm;
+          // Flaky rough matte oxide
+          bump += (nRustDetail - 0.5) * 32 * rustMask;
+          rough = rough * (1 - rm) + 238 * rm;
+          metal = metal * (1 - rm) + 18 * rm;
+        }
+
+        // Raised worn steel highlights on punched slot lips & embossed dimples (boot traffic scuffs)
+        if ((lipBoost > 0 || dimpleBoost > 0) && boltShade === 0) {
+          const wear = Math.max(lipBoost, dimpleBoost) * (1 - rustMask * 0.65);
+          baseR += wear * 34;
+          baseG += wear * 35;
+          baseB += wear * 36;
+          rough -= wear * 44;
+          metal += wear * 42;
+        }
+
+        // Heavy dark grease, motor oil, and warehouse soot pools
+        const oilMask = smoothstep(0.50, 0.78, nOil);
+        if (oilMask > 0.01 && !isSplicePlate) {
+          const dark = 1 - oilMask * 0.56;
+          baseR *= dark;
+          baseG *= dark * 0.97;
+          baseB *= dark * 0.92;
+          // Oil gives a very subtle damp satin sheen on dark greasy pools while soot stays matte
+          const dampOil = smoothstep(0.66, 0.86, nOil);
+          rough = rough * (1 - dampOil * 0.35) + 112 * (dampOil * 0.35);
+          metal = metal * (1 - oilMask * 0.55) + 46 * (oilMask * 0.55);
+        } else if (oilMask > 0.01 && isSplicePlate) {
+          const dark = 1 - oilMask * 0.38;
+          baseR *= dark;
+          baseG *= dark * 0.98;
+          baseB *= dark * 0.95;
+        }
+
+        // Subtle dark grime buildup near edges of every plank channel
+        if (distGap >= gapHalf && distGap < gapHalf + 26) {
+          const edgeGrime = 1 - (distGap - gapHalf) / 26;
+          baseR *= 1 - edgeGrime * 0.32;
+          baseG *= 1 - edgeGrime * 0.34;
+          baseB *= 1 - edgeGrime * 0.36;
+          rough = Math.max(rough, 210);
+        }
+      }
+
+      ad[i] = clampByte(baseR);
+      ad[i + 1] = clampByte(baseG);
+      ad[i + 2] = clampByte(baseB);
       ad[i + 3] = 255;
 
       bd[i] = bd[i + 1] = bd[i + 2] = clampByte(bump);
@@ -294,21 +531,49 @@ function createOfficeTileMaterial(aniso: number): THREE.MeshStandardMaterial {
 
       rd[i] = rd[i + 1] = rd[i + 2] = clampByte(rough);
       rd[i + 3] = 255;
+
+      md[i] = md[i + 1] = md[i + 2] = clampByte(metal);
+      md[i + 3] = 255;
     }
   }
 
   a.putImageData(aImg, 0, 0);
   b.putImageData(bImg, 0, 0);
   r.putImageData(rImg, 0, 0);
+  m.putImageData(mImg, 0, 0);
+
+  // Diagonal forklift/boot scuff scratches on canvas for authentic lived-in warehouse wear
+  a.lineCap = 'round';
+  b.lineCap = 'round';
+  r.lineCap = 'round';
+  for (let s = 0; s < 42; s++) {
+    const sx = hash2(s * 5.7, 3.1) * size;
+    const sy = hash2(s * 9.3, 8.7) * size;
+    const ang = (hash2(s * 2.1, 13.4) - 0.5) * 1.1 + Math.PI * 0.5;
+    const len = 24 + hash2(s * 4.3, 17.9) * 78;
+    const ex = sx + Math.cos(ang) * len;
+    const ey = sy + Math.sin(ang) * len;
+    const bright = hash2(s, 21.3) > 0.45;
+    a.strokeStyle = bright ? 'rgba(128, 128, 126, 0.22)' : 'rgba(22, 18, 15, 0.28)';
+    a.lineWidth = 0.8 + hash2(s, 6.2) * 1.4;
+    a.beginPath(); a.moveTo(sx, sy); a.lineTo(ex, ey); a.stroke();
+    r.strokeStyle = bright ? 'rgba(96, 96, 96, 0.35)' : 'rgba(230, 230, 230, 0.30)';
+    r.lineWidth = 1.2;
+    r.beginPath(); r.moveTo(sx, sy); r.lineTo(ex, ey); r.stroke();
+    b.strokeStyle = 'rgba(80, 80, 80, 0.26)';
+    b.lineWidth = 1.1;
+    b.beginPath(); b.moveTo(sx, sy); b.lineTo(ex, ey); b.stroke();
+  }
 
   return new THREE.MeshStandardMaterial({
     map: finalizeTileTex(ac, true, aniso),
     bumpMap: finalizeTileTex(bc, false, aniso),
-    bumpScale: 0.032,
+    bumpScale: 0.088,
     roughnessMap: finalizeTileTex(rc, false, aniso),
-    roughness: 0.78,
-    metalness: 0.06,
-    envMapIntensity: 0.34,
+    metalnessMap: finalizeTileTex(mc, false, aniso),
+    roughness: 1.0,
+    metalness: 1.0,
+    envMapIntensity: 0.52,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
@@ -688,7 +953,7 @@ export function buildShanghaiFloors(
   const n = new THREE.Vector3();
 
   const whScale = 0.165;
-  const offScale = 0.275;
+  const offScale = 0.360;
   const gridScale = 0.270;
   const lobbyScale = 0.220;
 
@@ -757,8 +1022,8 @@ export function buildShanghaiFloors(
     offGeo.setAttribute('position', new THREE.Float32BufferAttribute(offPos, 3));
     offGeo.setAttribute('normal', new THREE.Float32BufferAttribute(offNorm, 3));
     offGeo.setAttribute('uv', new THREE.Float32BufferAttribute(offUv, 2));
-    const offMesh = new THREE.Mesh(offGeo, createOfficeTileMaterial(aniso));
-    offMesh.name = 'floor_office_tiles';
+    const offMesh = new THREE.Mesh(offGeo, createWarehouseSteelGratingMaterial(aniso));
+    offMesh.name = 'floor_warehouse_steel_grating';
     offMesh.receiveShadow = receiveShadow;
     group.add(offMesh);
   }

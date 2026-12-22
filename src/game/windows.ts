@@ -156,30 +156,30 @@ function createWallGrimeStainMaterial(aniso: number): THREE.MeshStandardMaterial
   const [ac, a] = makeCanvas(w, h);
   a.clearRect(0, 0, w, h);
 
-  // Subtle dark contact AO ring around outer perimeter of window opening (occupies v: 0.14..0.76)
-  a.strokeStyle = 'rgba(14, 15, 13, 0.52)';
+  // Subtle crisp contact AO ring hugging window frame perimeter (occupies v: 0.14..0.76)
+  a.strokeStyle = 'rgba(14, 15, 13, 0.30)';
+  a.lineWidth = 10;
+  a.strokeRect(22, 30, w - 44, h * 0.62);
+  a.strokeStyle = 'rgba(16, 18, 15, 0.13)';
   a.lineWidth = 18;
   a.strokeRect(22, 30, w - 44, h * 0.62);
-  a.strokeStyle = 'rgba(16, 18, 15, 0.28)';
-  a.lineWidth = 34;
-  a.strokeRect(22, 30, w - 44, h * 0.62);
 
-  // Heavy rain-drip soot & rust streaks bleeding down the masonry below the sill
+  // Delicate rain-drip soot & rust streaks bleeding below the sill
   const sillY = 30 + h * 0.62;
-  const botGrad = a.createLinearGradient(0, sillY - 4, 0, h);
-  botGrad.addColorStop(0, 'rgba(20, 18, 14, 0.58)');
-  botGrad.addColorStop(0.35, 'rgba(34, 30, 22, 0.26)');
+  const botGrad = a.createLinearGradient(0, sillY - 2, 0, h);
+  botGrad.addColorStop(0, 'rgba(20, 18, 14, 0.34)');
+  botGrad.addColorStop(0.35, 'rgba(34, 30, 22, 0.14)');
   botGrad.addColorStop(1, 'rgba(34, 30, 22, 0)');
   a.fillStyle = botGrad;
-  a.fillRect(18, sillY - 4, w - 36, h - sillY + 4);
+  a.fillRect(22, sillY - 2, w - 44, h - sillY + 2);
 
-  for (let i = 0; i < 38; i++) {
-    const sx = 20 + hash2(i * 2.3, 1.7) * (w - 40);
-    const sw = 2 + hash2(i, 4.1) * 7;
-    const len = 18 + hash2(i, 6.7) * (h - sillY);
+  for (let i = 0; i < 30; i++) {
+    const sx = 24 + hash2(i * 2.3, 1.7) * (w - 48);
+    const sw = 1.5 + hash2(i, 4.1) * 5;
+    const len = 14 + hash2(i, 6.7) * (h - sillY);
     const isRust = hash2(i, 9.3) > 0.62;
     const g = a.createLinearGradient(0, sillY - 2, 0, sillY + len);
-    g.addColorStop(0, isRust ? 'rgba(66, 38, 20, 0.42)' : 'rgba(18, 22, 16, 0.36)');
+    g.addColorStop(0, isRust ? 'rgba(66, 38, 20, 0.28)' : 'rgba(18, 22, 16, 0.22)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     a.fillStyle = g;
     a.fillRect(sx, sillY - 2, sw, len);

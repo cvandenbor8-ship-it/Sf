@@ -40,7 +40,7 @@ function finalizeRepeatTex(canvas: HTMLCanvasElement, isColor: boolean, aniso: n
   tex.wrapT = THREE.RepeatWrapping;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = Math.min(16, aniso);
+  tex.anisotropy = Math.min(8, aniso);
   tex.needsUpdate = true;
   return tex;
 }
@@ -290,13 +290,13 @@ function createRoadLinesMaterial(aniso: number): THREE.MeshStandardMaterial {
   tex.flipY = false; // Match GLTF UV orientation directly!
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = Math.min(16, aniso);
+  tex.anisotropy = Math.min(8, aniso);
   tex.needsUpdate = true;
 
   const bTex = new THREE.CanvasTexture(bc);
   bTex.colorSpace = THREE.NoColorSpace;
   bTex.flipY = false;
-  bTex.anisotropy = Math.min(16, aniso);
+  bTex.anisotropy = Math.min(8, aniso);
   bTex.needsUpdate = true;
 
   return new THREE.MeshStandardMaterial({

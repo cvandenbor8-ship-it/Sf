@@ -231,7 +231,7 @@ function createWeatheredSteelTextures(aniso: number, palette: { base: string; mi
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
     t.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    t.anisotropy = Math.min(16, aniso);
+    t.anisotropy = Math.min(4, aniso);
     t.needsUpdate = true;
     return t;
   };
@@ -259,7 +259,7 @@ function createWeatheredHazardTexture(aniso: number): THREE.CanvasTexture {
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = Math.min(16, aniso);
+  t.anisotropy = Math.min(4, aniso);
   t.needsUpdate = true;
   return t;
 }
@@ -281,7 +281,7 @@ function createStencilDecalTexture(aniso: number, serial: string): THREE.CanvasT
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = Math.min(16, aniso);
+  t.anisotropy = Math.min(4, aniso);
   t.needsUpdate = true;
   return t;
 }

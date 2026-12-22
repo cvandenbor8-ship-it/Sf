@@ -32,7 +32,7 @@ function finalizeTex(
   if (repeatX !== 1 || repeatY !== 1) tex.repeat.set(repeatX, repeatY);
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = Math.min(16, aniso);
+  tex.anisotropy = Math.min(4, aniso);
   tex.needsUpdate = true;
   return tex;
 }
@@ -479,14 +479,14 @@ function buildSubmarine(aniso: number, castShadow: boolean): THREE.Group {
 // ============================================================================
 
 function createBoatMaterials(aniso: number): {
-  navyGelcoatMat: THREE.MeshPhysicalMaterial;
-  whiteGelcoatMat: THREE.MeshPhysicalMaterial;
+  navyGelcoatMat: THREE.MeshStandardMaterial;
+  whiteGelcoatMat: THREE.MeshStandardMaterial;
   nonSkidMat: THREE.MeshStandardMaterial;
   vinylMat: THREE.MeshStandardMaterial;
   stainlessMat: THREE.MeshStandardMaterial;
-  windshieldMat: THREE.MeshPhysicalMaterial;
+  windshieldMat: THREE.MeshStandardMaterial;
   canvasMat: THREE.MeshStandardMaterial;
-  outboardMat: THREE.MeshPhysicalMaterial;
+  outboardMat: THREE.MeshStandardMaterial;
   rubRailMat: THREE.MeshStandardMaterial;
   decalMat: THREE.MeshBasicMaterial;
   dashMat: THREE.MeshBasicMaterial;
@@ -596,21 +596,17 @@ function createBoatMaterials(aniso: number): {
   }
 
   return {
-    navyGelcoatMat: new THREE.MeshPhysicalMaterial({
+    navyGelcoatMat: new THREE.MeshStandardMaterial({
       color: 0x0f254a,
-      roughness: 0.24,
-      metalness: 0.08,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.16,
-      envMapIntensity: 0.62,
+      roughness: 0.22,
+      metalness: 0.14,
+      envMapIntensity: 0.65,
     }),
-    whiteGelcoatMat: new THREE.MeshPhysicalMaterial({
+    whiteGelcoatMat: new THREE.MeshStandardMaterial({
       color: 0xdcdbd6,
-      roughness: 0.30,
-      metalness: 0.04,
-      clearcoat: 0.55,
-      clearcoatRoughness: 0.22,
-      envMapIntensity: 0.42,
+      roughness: 0.28,
+      metalness: 0.06,
+      envMapIntensity: 0.44,
     }),
     nonSkidMat: new THREE.MeshStandardMaterial({
       map: finalizeTex(nc, true, aniso, 3, 6),
@@ -634,14 +630,14 @@ function createBoatMaterials(aniso: number): {
       metalness: 0.92,
       envMapIntensity: 0.92,
     }),
-    windshieldMat: new THREE.MeshPhysicalMaterial({
+    windshieldMat: new THREE.MeshStandardMaterial({
       color: 0x16222d,
       roughness: 0.08,
-      metalness: 0.16,
+      metalness: 0.18,
       transparent: true,
       opacity: 0.72,
       side: THREE.DoubleSide,
-      envMapIntensity: 0.95,
+      envMapIntensity: 0.92,
     }),
     canvasMat: new THREE.MeshStandardMaterial({
       color: 0x16263d,
@@ -650,13 +646,11 @@ function createBoatMaterials(aniso: number): {
       envMapIntensity: 0.14,
       side: THREE.DoubleSide,
     }),
-    outboardMat: new THREE.MeshPhysicalMaterial({
+    outboardMat: new THREE.MeshStandardMaterial({
       color: 0x262d36,
-      roughness: 0.32,
-      metalness: 0.42,
-      clearcoat: 0.6,
-      clearcoatRoughness: 0.2,
-      envMapIntensity: 0.56,
+      roughness: 0.30,
+      metalness: 0.46,
+      envMapIntensity: 0.58,
     }),
     rubRailMat: new THREE.MeshStandardMaterial({
       color: 0x181c22,
@@ -1174,12 +1168,12 @@ function buildHarborBoat(
 // ============================================================================
 
 function createTruckMaterials(aniso: number): {
-  cabPaintMat: THREE.MeshPhysicalMaterial;
+  cabPaintMat: THREE.MeshStandardMaterial;
   fairingDecalMat: THREE.MeshBasicMaterial;
   chassisMat: THREE.MeshStandardMaterial;
   bumperMat: THREE.MeshStandardMaterial;
   grilleMat: THREE.MeshStandardMaterial;
-  glassMat: THREE.MeshPhysicalMaterial;
+  glassMat: THREE.MeshStandardMaterial;
   chromeMat: THREE.MeshStandardMaterial;
   redBarMat: THREE.MeshStandardMaterial;
   alumMat: THREE.MeshStandardMaterial;
@@ -1246,13 +1240,11 @@ function createTruckMaterials(aniso: number): {
   }
 
   return {
-    cabPaintMat: new THREE.MeshPhysicalMaterial({
+    cabPaintMat: new THREE.MeshStandardMaterial({
       map: cabTex,
-      roughness: 0.56,
-      metalness: 0.28,
-      clearcoat: 0.18,
-      clearcoatRoughness: 0.36,
-      envMapIntensity: 0.32,
+      roughness: 0.54,
+      metalness: 0.30,
+      envMapIntensity: 0.34,
     }),
     fairingDecalMat: new THREE.MeshBasicMaterial({
       map: finalizeTex(fc, true, aniso),
@@ -1280,13 +1272,13 @@ function createTruckMaterials(aniso: number): {
       metalness: 0.14,
       envMapIntensity: 0.18,
     }),
-    glassMat: new THREE.MeshPhysicalMaterial({
+    glassMat: new THREE.MeshStandardMaterial({
       color: 0x182128,
       roughness: 0.08,
-      metalness: 0.16,
+      metalness: 0.18,
       transparent: true,
       opacity: 0.74,
-      envMapIntensity: 0.96,
+      envMapIntensity: 0.92,
     }),
     chromeMat: new THREE.MeshStandardMaterial({
       color: 0xdfe3e8,

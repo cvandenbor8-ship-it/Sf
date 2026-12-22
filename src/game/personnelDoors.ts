@@ -116,7 +116,7 @@ function clampByte(n: number): number {
 function finalizeTex(canvas: HTMLCanvasElement, isColor: boolean, aniso: number): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = Math.min(16, aniso);
+  tex.anisotropy = Math.min(4, aniso);
   tex.needsUpdate = true;
   return tex;
 }
@@ -812,14 +812,11 @@ export function buildShanghaiPersonnelDoors(aniso: number, castShadow: boolean):
     metalness: 0.14,
     envMapIntensity: 0.18,
   });
-  const obsGlassMat = new THREE.MeshPhysicalMaterial({
+  const obsGlassMat = new THREE.MeshStandardMaterial({
     color: 0x101c26,
     roughness: 0.09,
-    metalness: 0.18,
-    reflectivity: 0.85,
-    clearcoat: 0.7,
-    clearcoatRoughness: 0.08,
-    envMapIntensity: 0.88,
+    metalness: 0.35,
+    envMapIntensity: 0.92,
   });
   const louverSlatMat = new THREE.MeshStandardMaterial({
     color: 0xa2a7ac,

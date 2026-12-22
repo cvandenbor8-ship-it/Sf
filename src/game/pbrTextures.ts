@@ -51,7 +51,7 @@ function configTex(
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = Math.min(16, maxAniso);
+  tex.anisotropy = Math.min(4, maxAniso);
   tex.needsUpdate = true;
   return tex;
 }
@@ -601,19 +601,171 @@ export function createPbrMaterialSet(maxAniso: number): PbrMaterialSet {
 }
 
 /**
+ * Builds a seamless periodic tileable value-noise DataTexture once at startup
+ * so sky clouds and water waves avoid expensive per-pixel sin() hash loops.
+ */
+function createSeamlessNoiseTexture(size: number, seed: number): THREE.DataTexture {
+  const grid = 16;
+  const lattice = new Float32Array(grid * grid);
+  let s = seed >>> 0;
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  for (let i = 0; i < lattice.length; i++) lattice[i] = rand();
+
+  const samplePeriodic = (u: number, v: number, freq: number): number => {
+    const x = u * freq;
+    const y = v * freq;
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    const xf = x - xi;
+    const yf = y - yi;
+    const sx = xf * xf * (3 - 2 * xf);
+    const sy = yf * yf * (3 - 2 * yf);
+    const x0 = ((xi % freq) + freq) % freq;
+    const y0 = ((yi % freq) + freq) % freq;
+    const x1 = (x0 + 1) % freq;
+    const y1 = (y0 + 1) % freq;
+    const n = (gx: number, gy: number) => lattice[(gy % grid) * grid + (gx % grid)];
+    const a = n(x0, y0);
+    const b = n(x1, y0);
+    const c = n(x0, y1);
+    const d = n(x1, y1);
+    return (a + (b - a) * sx) * (1 - sy) + (c + (d - c) * sx) * sy;
+  };
+
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      // 3-octave seamless fBm baked into R, higher-frequency detail in G
+      const f1 =
+        samplePeriodic(u, v, 4) * 0.55 +
+        samplePeriodic(u, v, 8) * 0.30 +
+        samplePeriodic(u, v, 16) * 0.15;
+      const f2 =
+        samplePeriodic(u + 0.37, v + 0.61, 8) * 0.55 +
+        samplePeriodic(u + 0.19, v + 0.43, 16) * 0.45;
+      const idx = (y * size + x) * 4;
+      const r = Math.min(255, Math.max(0, Math.round(f1 * 255)));
+      const g = Math.min(255, Math.max(0, Math.round(f2 * 255)));
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = r;
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Builds a seamless periodic tileable tangent-space wave normal map once at startup
+ * so harbor water only needs 2 mipmapped texture lookups per pixel instead of 12
+ * procedural noise evaluations every frame.
+ */
+function createSeamlessWaterNormalTexture(size: number): THREE.DataTexture {
+  const heights = new Float32Array(size * size);
+  const grid = 16;
+  const lattice = new Float32Array(grid * grid);
+  let s = 0x51a9c3d1;
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  for (let i = 0; i < lattice.length; i++) lattice[i] = rand();
+
+  const samplePeriodic = (u: number, v: number, freq: number, ox: number, oy: number): number => {
+    const x = (u + ox) * freq;
+    const y = (v + oy) * freq;
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    const xf = x - xi;
+    const yf = y - yi;
+    const sx = xf * xf * (3 - 2 * xf);
+    const sy = yf * yf * (3 - 2 * yf);
+    const x0 = ((xi % freq) + freq) % freq;
+    const y0 = ((yi % freq) + freq) % freq;
+    const x1 = (x0 + 1) % freq;
+    const y1 = (y0 + 1) % freq;
+    const n = (gx: number, gy: number) => lattice[(gy % grid) * grid + (gx % grid)];
+    const a = n(x0, y0);
+    const b = n(x1, y0);
+    const c = n(x0, y1);
+    const d = n(x1, y1);
+    return (a + (b - a) * sx) * (1 - sy) + (c + (d - c) * sx) * sy;
+  };
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      heights[y * size + x] =
+        samplePeriodic(u, v, 4, 0.0, 0.0) * 0.48 +
+        samplePeriodic(u, v, 8, 0.31, 0.17) * 0.28 +
+        samplePeriodic(u, v, 16, 0.59, 0.73) * 0.16 +
+        Math.sin((u * 6 + v * 2) * Math.PI * 2) * 0.04 +
+        Math.sin((u * -4 + v * 10) * Math.PI * 2) * 0.04;
+    }
+  }
+
+  const data = new Uint8Array(size * size * 4);
+  const strength = 5.4;
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) % size;
+    const yp = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+      const dx = (heights[y * size + xm] - heights[y * size + xp]) * strength;
+      const dz = (heights[ym * size + x] - heights[yp * size + x]) * strength;
+      const invLen = 1 / Math.hypot(dx, dz, 1);
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.min(255, Math.max(0, Math.round((dx * invLen * 0.5 + 0.5) * 255)));
+      data[idx + 1] = Math.min(255, Math.max(0, Math.round((dz * invLen * 0.5 + 0.5) * 255)));
+      data[idx + 2] = Math.min(255, Math.max(0, Math.round((invLen * 0.5 + 0.5) * 255)));
+      data[idx + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 4;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
  * Dramatic Golden-Hour Shanghai cloud sky dome shader (inspired by the user's sunset harbor reference).
+ * Uses a pre-baked seamless noise texture and renders AFTER opaque land/water (renderOrder = 2)
+ * so hardware early-Z skips every pixel behind buildings, walls, ground, and harbor water.
  */
 export function createGoldenHourSkyDome(): THREE.Mesh {
-  const geo = new THREE.SphereGeometry(480, 36, 24);
+  const geo = new THREE.SphereGeometry(480, 28, 18);
+  const cloudNoise = createSeamlessNoiseTexture(256, 0x9e3779b9);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
+    depthTest: true,
     uniforms: {
       sunDir: { value: new THREE.Vector3(0.84, 0.19, -0.5).normalize() },
       zenithColor: { value: new THREE.Color(0x283647) },
       midColor: { value: new THREE.Color(0x6d747c) },
       horizonColor: { value: new THREE.Color(0xe6be8a) },
       sunColor: { value: new THREE.Color(0xfff0c8) },
+      uNoise: { value: cloudNoise },
       uTime: { value: 0 },
     },
     vertexShader: `
@@ -629,32 +781,9 @@ export function createGoldenHourSkyDome(): THREE.Mesh {
       uniform vec3 midColor;
       uniform vec3 horizonColor;
       uniform vec3 sunColor;
+      uniform sampler2D uNoise;
       uniform float uTime;
       varying vec3 vDir;
-
-      float hash(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-      }
-      float noise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        float a = hash(i);
-        float b = hash(i + vec2(1.0, 0.0));
-        float c = hash(i + vec2(0.0, 1.0));
-        float d = hash(i + vec2(1.0, 1.0));
-        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-      }
-      float fbm(vec2 p) {
-        float v = 0.0;
-        float amp = 0.5;
-        for (int i = 0; i < 4; i++) {
-          v += amp * noise(p);
-          p *= 2.05;
-          amp *= 0.5;
-        }
-        return v;
-      }
 
       void main() {
         vec3 d = normalize(vDir);
@@ -662,13 +791,14 @@ export function createGoldenHourSkyDome(): THREE.Mesh {
         vec3 sky = mix(horizonColor, midColor, smoothstep(0.0, 0.28, h));
         sky = mix(sky, zenithColor, smoothstep(0.24, 0.85, h));
 
-        // Layered cumulus cloud deck lit by golden sunset
+        // Layered cumulus cloud deck sampled from pre-baked seamless noise (2 taps total)
         if (d.y > 0.02) {
-          vec2 cuv = d.xz / (d.y + 0.16) * 1.45 + vec2(uTime * 0.004, 0.0);
-          float cl = fbm(cuv);
-          float cl2 = fbm(cuv * 2.1 + 3.2);
-          float density = smoothstep(0.42, 0.78, cl * 0.75 + cl2 * 0.25) * smoothstep(0.02, 0.2, d.y);
-          float sunAmt = max(dot(d, normalize(sunDir)), 0.0);
+          vec2 cuv = d.xz / (d.y + 0.16) * 0.28 + vec2(uTime * 0.0012, 0.0);
+          vec2 n1 = texture2D(uNoise, cuv).rg;
+          float n2 = texture2D(uNoise, cuv * 2.15 + vec2(0.31, 0.57)).g;
+          float cl = n1.r * 0.65 + n1.g * 0.35;
+          float density = smoothstep(0.42, 0.78, cl * 0.75 + n2 * 0.25) * smoothstep(0.02, 0.2, d.y);
+          float sunAmt = max(dot(d, sunDir), 0.0);
           vec3 cloudDark = vec3(0.32, 0.31, 0.33);
           vec3 cloudLit = mix(vec3(0.95, 0.83, 0.67), sunColor, pow(sunAmt, 3.0));
           vec3 cloudCol = mix(cloudDark, cloudLit, clamp(0.35 + pow(sunAmt, 1.4) * 0.85 + (1.0 - cl) * 0.3, 0.0, 1.0));
@@ -676,8 +806,10 @@ export function createGoldenHourSkyDome(): THREE.Mesh {
         }
 
         // Dramatic low sunset sun disc & wide golden atmospheric glow
-        float sunAmt = max(dot(d, normalize(sunDir)), 0.0);
-        sky += vec3(1.0, 0.78, 0.48) * pow(sunAmt, 6.0) * 0.36;
+        float sunAmt = max(dot(d, sunDir), 0.0);
+        float sun2 = sunAmt * sunAmt;
+        float sun6 = sun2 * sun2 * sun2;
+        sky += vec3(1.0, 0.78, 0.48) * sun6 * 0.36;
         sky += vec3(1.0, 0.9, 0.68) * pow(sunAmt, 42.0) * 0.65;
         sky += vec3(1.0, 0.98, 0.92) * pow(sunAmt, 320.0) * 1.25;
 
@@ -688,26 +820,33 @@ export function createGoldenHourSkyDome(): THREE.Mesh {
     `,
   });
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.renderOrder = -10;
+  mesh.renderOrder = 2;
   return mesh;
 }
 
 /**
  * Ultra-realistic Fresnel shimmering harbor water shader with golden sun-glint path
  * and deep slate-teal wave reflections.
+ * - Uses 2 scrolling mipmapped normal-map taps instead of 12 per-pixel procedural noise loops.
+ * - Renders AFTER all opaque land/buildings/vehicles (renderOrder = 1) so hardware early-Z
+ *   skips 100% of occluded water pixels beneath the map.
  */
 export function createRealisticHarborWater(): {
   mesh: THREE.Mesh;
   uniforms: { uTime: { value: number }; uSunDir: { value: THREE.Vector3 } };
 } {
-  const geo = new THREE.PlaneGeometry(820, 820, 1, 1);
+  const geo = new THREE.PlaneGeometry(640, 640, 1, 1);
   geo.rotateX(-Math.PI / 2);
+  const normalTex = createSeamlessWaterNormalTexture(256);
   const uniforms = {
     uTime: { value: 0 },
     uSunDir: { value: new THREE.Vector3(0.84, 0.19, -0.5).normalize() },
+    uNormalMap: { value: normalTex },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms,
+    depthTest: true,
+    depthWrite: true,
     vertexShader: `
       varying vec3 vWorldPos;
       void main() {
@@ -719,67 +858,43 @@ export function createRealisticHarborWater(): {
     fragmentShader: `
       uniform float uTime;
       uniform vec3 uSunDir;
+      uniform sampler2D uNormalMap;
       varying vec3 vWorldPos;
-
-      float hash21(vec2 p) {
-        p = fract(p * vec2(123.34, 456.21));
-        p += dot(p, p + 45.32);
-        return fract(p.x * p.y);
-      }
-
-      float vnoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        float a = hash21(i);
-        float b = hash21(i + vec2(1.0, 0.0));
-        float c = hash21(i + vec2(0.0, 1.0));
-        float d = hash21(i + vec2(1.0, 1.0));
-        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-      }
-
-      float wave(vec2 p, float t) {
-        mat2 r1 = mat2(0.80, -0.60, 0.60, 0.80);
-        mat2 r2 = mat2(0.36, 0.93, -0.93, 0.36);
-        float w = 0.0;
-        vec2 q = p * 0.42;
-        w += vnoise(q + vec2(t * 0.24, -t * 0.16)) * 0.50;
-        q = r1 * q * 1.95 + vec2(-t * 0.32, t * 0.22);
-        w += vnoise(q) * 0.28;
-        q = r2 * q * 2.15 + vec2(t * 0.45, t * 0.28);
-        w += vnoise(q) * 0.14;
-        q = r1 * q * 2.1 + vec2(-t * 0.52, -t * 0.31);
-        w += vnoise(q) * 0.08;
-        return w;
-      }
 
       void main() {
         float dist = length(vWorldPos.xz);
-        // Smoothly damp fine ripple contrast with distance to prevent horizon aliasing!
-        float distAtten = 1.0 / (1.0 + dist * 0.018);
-        vec2 p = vWorldPos.xz * 0.52;
-        float eps = 0.18;
-        float h0 = wave(p, uTime);
-        float hx = wave(p + vec2(eps, 0.0), uTime);
-        float hz = wave(p + vec2(0.0, eps), uTime);
-        vec3 N = normalize(vec3((h0 - hx) * 1.45 * distAtten, 1.0, (h0 - hz) * 1.45 * distAtten));
+        // Quick horizon fog-only path far beyond visibility blend
+        if (dist > 292.0) {
+          gl_FragColor = vec4(0.81, 0.68, 0.53, 1.0);
+          return;
+        }
+
+        // Smoothly damp fine ripple contrast with distance to prevent horizon aliasing
+        float distAtten = 1.0 / (1.0 + dist * 0.016);
+        vec2 uv1 = vWorldPos.xz * 0.055 + vec2(uTime * 0.018, -uTime * 0.012);
+        vec2 uv2 = mat2(0.80, -0.60, 0.60, 0.80) * (vWorldPos.xz * 0.095) + vec2(-uTime * 0.022, uTime * 0.015);
+        vec2 n1 = texture2D(uNormalMap, uv1).rg * 2.0 - 1.0;
+        vec2 n2 = texture2D(uNormalMap, uv2).rg * 2.0 - 1.0;
+        vec2 ripple = (n1 * 0.62 + n2 * 0.38) * 0.62 * distAtten;
+        vec3 N = normalize(vec3(ripple.x, 1.0, ripple.y));
 
         vec3 V = normalize(cameraPosition - vWorldPos);
         vec3 R = reflect(-V, N);
-        vec3 L = normalize(uSunDir);
 
         // Fresnel effect: deep dark harbor blue-teal down, warm golden overcast sky at grazing angles
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
-        fresnel = clamp(fresnel * 0.85 + 0.08, 0.0, 1.0);
+        float ndv = 1.0 - max(dot(N, V), 0.0);
+        float ndv2 = ndv * ndv;
+        float fresnel = clamp(ndv2 * ndv2 * 0.85 + 0.08, 0.0, 1.0);
 
         vec3 deepWater = vec3(0.045, 0.075, 0.095);
         vec3 skyRefl = mix(vec3(0.76, 0.62, 0.46), vec3(0.24, 0.30, 0.36), clamp(R.y * 2.2, 0.0, 1.0));
         vec3 col = mix(deepWater, skyRefl, fresnel);
 
         // Soft golden sunset sun glint sparkling across organic wind ripples
-        vec3 H = normalize(L + V);
-        float spec = pow(max(dot(N, H), 0.0), 220.0) * 1.85 * (0.4 + 0.6 * distAtten);
-        float broadGlow = pow(max(dot(N, H), 0.0), 20.0) * 0.28;
+        vec3 H = normalize(uSunDir + V);
+        float ndh = max(dot(N, H), 0.0);
+        float spec = pow(ndh, 220.0) * 1.85 * (0.4 + 0.6 * distAtten);
+        float broadGlow = pow(ndh, 20.0) * 0.28;
         col += vec3(1.0, 0.84, 0.58) * (spec + broadGlow);
 
         // Subtle dark ambient shadow ring near the northern submarine hull
@@ -795,5 +910,6 @@ export function createRealisticHarborWater(): {
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.y = -0.35;
+  mesh.renderOrder = 1;
   return { mesh, uniforms };
 }

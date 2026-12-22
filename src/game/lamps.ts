@@ -660,8 +660,8 @@ export function buildShanghaiLampPoles(
 
   // Dynamic real-time PointLight pool: 4 live harbor lamps smoothly illuminate the
   // player's surrounding weapons, operators, wet puddles, containers & crates at 60 FPS!
-  const ACTIVE_LIGHT_COUNT = 4;
-  const baseLightIntensity = 13.5;
+  const ACTIVE_LIGHT_COUNT = 2;
+  const baseLightIntensity = 15.0;
   let intensityMult = 1.0;
   const pointLights: THREE.PointLight[] = [];
   for (let i = 0; i < ACTIVE_LIGHT_COUNT; i++) {

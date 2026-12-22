@@ -1,10 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { soundEngine } from './audio';
 import { buildShanghaiBlueContainers, SHANGHAI_CONTAINERS, stripClassicContainerTriangles } from './containers';
 import { buildShanghaiWoodenCrates, SHANGHAI_CRATES, stripClassicCrateTriangles } from './crates';
@@ -13,11 +9,15 @@ import { buildShanghaiGarageDoors, stripClassicGarageDoorTriangles } from './gar
 import { buildShanghaiPersonnelDoors, stripClassicPersonnelDoorTriangles } from './personnelDoors';
 import { buildShanghaiRoads, stripClassicRoadTriangles } from './roads';
 import { buildShanghaiFloors, stripClassicFloorTriangles } from './floors';
+import { buildShanghaiWarehouses, stripClassicWarehouseTriangles } from './warehouses';
+import { buildShanghaiBuildings, stripClassicBuildingTriangles } from './buildings';
 import { buildShanghaiVehicles, stripClassicVehicleTriangles } from './vehicles';
 import { buildShanghaiWindows } from './windows';
+import { buildShanghaiHarborProps, stripClassicHarborPropTriangles } from './harborProps';
 import { createGearMaterialSet, type GearMaterialSet } from './gearTextures';
 import { MapCollider, type NavGrid } from './mapCollision';
 import { createGoldenHourSkyDome, createRealisticHarborWater } from './pbrTextures';
+import { batchStaticOpaqueGroup } from './staticBatch';
 import { buildSoldierRig, type SoldierRig } from './soldiers';
 import { createBulletHoleTexture, createDetailBumpTexture, createMuzzleFlashTexture } from './textures';
 import {
@@ -177,7 +177,6 @@ export class ShanghaiFpsEngine {
   private muzzleLight: THREE.PointLight;
   private worldMuzzleLight: THREE.PointLight;
   private worldMuzzleTimer = 0;
-  private composer: EffectComposer | null = null;
   private dustMotes: THREE.Points | null = null;
   private shotFovPunch = 0;
 
@@ -194,8 +193,11 @@ export class ShanghaiFpsEngine {
   private personnelDoors: THREE.Group | null = null;
   private roads: THREE.Group | null = null;
   private floors: THREE.Group | null = null;
+  private warehouses: THREE.Group | null = null;
+  private buildings: THREE.Group | null = null;
   private vehicles: THREE.Group | null = null;
   private mapWindows: THREE.Group | null = null;
+  private harborProps: THREE.Group | null = null;
   private collider: MapCollider | null = null;
   private navGrid: NavGrid | null = null;
   private radarMapUrl: string | null = null;
@@ -344,7 +346,7 @@ export class ShanghaiFpsEngine {
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
     });
-    const pixelRatio = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
+    const pixelRatio = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.35);
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -352,7 +354,8 @@ export class ShanghaiFpsEngine {
     this.renderer.toneMappingExposure = 1.1;
     this.renderer.autoClear = false;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -379,7 +382,7 @@ export class ShanghaiFpsEngine {
     this.sunLight = new THREE.DirectionalLight(0xffdca3, 2.25);
     this.sunLight.position.set(62, 54, -42);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.left = -75;
     this.sunLight.shadow.camera.right = 75;
     this.sunLight.shadow.camera.top = 75;
@@ -414,14 +417,20 @@ export class ShanghaiFpsEngine {
     this.worldMuzzleLight = new THREE.PointLight(0xffae47, 0, 14, 1.8);
     this.scene.add(this.worldMuzzleLight);
 
-    // Sky dome & shimmering harbor water surround
+    // Sky dome & shimmering harbor water surround (frozen matrices; renderOrder = 1 water, 2 sky for early-Z occlusion!)
     this.skyDome = createGoldenHourSkyDome();
+    this.skyDome.updateMatrixWorld(true);
+    this.skyDome.matrixAutoUpdate = false;
+    this.skyDome.matrixWorldAutoUpdate = false;
     this.scene.add(this.skyDome);
     this.water = createRealisticHarborWater();
+    this.water.mesh.updateMatrixWorld(true);
+    this.water.mesh.matrixAutoUpdate = false;
+    this.water.mesh.matrixWorldAutoUpdate = false;
     this.scene.add(this.water.mesh);
 
     // Atmospheric golden-hour harbor dust motes
-    const moteCount = this.isSoftwareGl ? 60 : 220;
+    const moteCount = this.isSoftwareGl ? 36 : 96;
     const motePos = new Float32Array(moteCount * 3);
     for (let i = 0; i < moteCount; i++) {
       motePos[i * 3] = (Math.random() - 0.5) * 90;
@@ -447,40 +456,20 @@ export class ShanghaiFpsEngine {
       map: moteTex,
       size: 0.22,
       transparent: true,
-      opacity: 0.38,
+      opacity: 0.36,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
     this.dustMotes = new THREE.Points(moteGeo, moteMat);
     this.scene.add(this.dustMotes);
 
-    // Cinematic hardware-only multisampled Bloom (crisp MSAA edges + zero haze on sunlit walls/roads)
-    if (!this.isSoftwareGl) {
-      const renderTarget = new THREE.WebGLRenderTarget(
-        Math.max(1, Math.floor(width * pixelRatio)),
-        Math.max(1, Math.floor(height * pixelRatio)),
-        {
-          type: THREE.HalfFloatType,
-          samples: this.renderer.capabilities.isWebGL2 ? 4 : 0,
-        }
-      );
-      const composer = new EffectComposer(this.renderer, renderTarget);
-      composer.setPixelRatio(pixelRatio);
-      composer.setSize(width, height);
-      composer.addPass(new RenderPass(this.scene, this.camera));
-      const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.16, 0.22, 1.18);
-      composer.addPass(bloomPass);
-      composer.addPass(new OutputPass());
-      this.composer = composer;
-    }
-
-    // High-res PBR materials for Weapons & Tactical Operators
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    // High-res PBR materials for Weapons & Tactical Operators (native MSAA direct render = sharp + much higher FPS!)
+    const maxAniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
     this.gear = createGearMaterialSet(maxAniso);
     this.flashTexture = createMuzzleFlashTexture();
     this.holeTexture = createBulletHoleTexture();
     this.bumpTexture = createDetailBumpTexture(maxAniso);
-    this.bumpTexture.anisotropy = Math.min(16, maxAniso);
+    this.bumpTexture.anisotropy = Math.min(4, maxAniso);
 
     // Shared VFX assets
     this.decalGeo = new THREE.PlaneGeometry(0.24, 0.24);
@@ -579,7 +568,7 @@ export class ShanghaiFpsEngine {
           mapTex.colorSpace = THREE.SRGBColorSpace;
           mapTex.minFilter = THREE.LinearMipmapLinearFilter;
           mapTex.magFilter = THREE.LinearFilter;
-          mapTex.anisotropy = Math.min(16, maxAniso);
+          mapTex.anisotropy = Math.min(4, maxAniso);
           mapTex.needsUpdate = true;
         }
         const classicMat = new THREE.MeshBasicMaterial({ map: mapTex, side: THREE.DoubleSide });
@@ -631,7 +620,10 @@ export class ShanghaiFpsEngine {
         const noPersonnel = stripClassicPersonnelDoorTriangles(noGarage, mesh.matrixWorld);
         const noRoads = stripClassicRoadTriangles(noPersonnel);
         const noFloors = stripClassicFloorTriangles(noRoads, mesh.matrixWorld);
-        this.strippedGeos.set(mesh, stripClassicVehicleTriangles(noFloors, mesh.matrixWorld));
+        const noVehicles = stripClassicVehicleTriangles(noFloors, mesh.matrixWorld);
+        const noWarehouses = stripClassicWarehouseTriangles(noVehicles, mesh.matrixWorld);
+        const noBuildings = stripClassicBuildingTriangles(noWarehouses, mesh.matrixWorld);
+        this.strippedGeos.set(mesh, stripClassicHarborPropTriangles(noBuildings, mesh.matrixWorld));
       }
       this.blueContainers = buildShanghaiBlueContainers(maxAniso, !this.isSoftwareGl);
       this.scene.add(this.blueContainers);
@@ -647,10 +639,54 @@ export class ShanghaiFpsEngine {
       this.scene.add(this.roads);
       this.floors = buildShanghaiFloors(this.mapMeshes, maxAniso, !this.isSoftwareGl);
       this.scene.add(this.floors);
+      this.warehouses = buildShanghaiWarehouses(this.mapMeshes, maxAniso, !this.isSoftwareGl);
+      this.scene.add(this.warehouses);
+      this.buildings = buildShanghaiBuildings(this.mapMeshes, maxAniso, !this.isSoftwareGl);
+      this.scene.add(this.buildings);
       this.vehicles = buildShanghaiVehicles(maxAniso, !this.isSoftwareGl);
       this.scene.add(this.vehicles);
       this.mapWindows = buildShanghaiWindows(this.mapMeshes, maxAniso, !this.isSoftwareGl);
       this.scene.add(this.mapWindows);
+      this.harborProps = buildShanghaiHarborProps(this.mapMeshes, maxAniso, !this.isSoftwareGl);
+      this.scene.add(this.harborProps);
+
+      // Batch static opaque prop meshes by material to slash WebGL draw calls ~10x,
+      // then freeze static world matrices so Three.js never recomputes immutable transforms per frame!
+      batchStaticOpaqueGroup(this.blueContainers);
+      batchStaticOpaqueGroup(this.woodenCrates);
+      batchStaticOpaqueGroup(this.lampSystem.group);
+      batchStaticOpaqueGroup(this.garageDoors);
+      batchStaticOpaqueGroup(this.personnelDoors);
+      batchStaticOpaqueGroup(this.roads);
+      batchStaticOpaqueGroup(this.floors);
+      batchStaticOpaqueGroup(this.warehouses);
+      batchStaticOpaqueGroup(this.buildings);
+      batchStaticOpaqueGroup(this.vehicles);
+      batchStaticOpaqueGroup(this.mapWindows);
+      batchStaticOpaqueGroup(this.harborProps);
+
+      const freezeGroup = (obj: THREE.Object3D | null) => {
+        if (!obj) return;
+        obj.updateMatrixWorld(true);
+        obj.traverse((c) => {
+          c.matrixAutoUpdate = false;
+          c.matrixWorldAutoUpdate = false;
+        });
+      };
+      freezeGroup(gltf.scene);
+      freezeGroup(this.blueContainers);
+      freezeGroup(this.woodenCrates);
+      freezeGroup(this.lampSystem.group);
+      freezeGroup(this.garageDoors);
+      freezeGroup(this.personnelDoors);
+      freezeGroup(this.roads);
+      freezeGroup(this.floors);
+      freezeGroup(this.warehouses);
+      freezeGroup(this.buildings);
+      freezeGroup(this.vehicles);
+      freezeGroup(this.mapWindows);
+      freezeGroup(this.harborProps);
+      this.renderer.shadowMap.needsUpdate = true;
 
       const radar = this.collider.bakeRadarTexture();
       this.radarMapUrl = radar.url;
@@ -731,8 +767,12 @@ export class ShanghaiFpsEngine {
     if (this.personnelDoors) this.personnelDoors.visible = isLit;
     if (this.roads) this.roads.visible = isLit;
     if (this.floors) this.floors.visible = isLit;
+    if (this.warehouses) this.warehouses.visible = isLit;
+    if (this.buildings) this.buildings.visible = isLit;
     if (this.vehicles) this.vehicles.visible = isLit;
     if (this.mapWindows) this.mapWindows.visible = isLit;
+    if (this.harborProps) this.harborProps.visible = isLit;
+    if (!this.isSoftwareGl) this.renderer.shadowMap.needsUpdate = true;
     if (isLit) {
       this.scene.fog = new THREE.FogExp2(0xd0b896, 0.0036);
       this.scene.background = new THREE.Color(0xcfb591);
@@ -1051,13 +1091,9 @@ export class ShanghaiFpsEngine {
     this.camera.updateProjectionMatrix();
     this.weaponCamera.aspect = w / h;
     this.weaponCamera.updateProjectionMatrix();
-    const dpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
+    const dpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.35);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
-    if (this.composer) {
-      this.composer.setPixelRatio(dpr);
-      this.composer.setSize(w, h);
-    }
   }
 
   private scheduleNextFrame() {
@@ -1099,13 +1135,17 @@ export class ShanghaiFpsEngine {
       const rz = Math.cos(this.menuOrbitAngle) * 34 + 10;
       this.camera.position.set(rx, 14.5 + Math.sin(this.menuOrbitAngle * 1.3) * 1.6, rz);
       this.camera.lookAt(4, 3.8, 2);
-      this.camera.fov = 62;
-      this.camera.updateProjectionMatrix();
+      if (this.camera.fov !== 62) {
+        this.camera.fov = 62;
+        this.camera.updateProjectionMatrix();
+      }
     } else if (this.phase === 'playing') {
       this.updateMatchClock(dt);
       this.updatePlayer(dt);
       this.updateWeapon(dt);
       this.updateBots(dt);
+      // Directional sun shadow map stays baked for the static world (bots already have grounded AO contact shadows),
+      // eliminating periodic full-scene shadow re-render spikes during gameplay.
     }
 
     this.updateVfx(dt);
@@ -1135,22 +1175,20 @@ export class ShanghaiFpsEngine {
       this.lampSystem.updateLights(this.playerPos, this.elapsed, this.graphics === 'remastered');
     }
 
-    // Dual-pass render (World with Bloom + razor-sharp foreground weapon viewmodel)
+    // Dual-pass direct hardware-MSAA render (razor-sharp native ACES tone mapping, zero HDR/bloom fillrate bottleneck!)
     this.renderer.clear();
-    if (this.composer && this.graphics === 'remastered') {
-      this.composer.render();
-    } else {
-      this.renderer.render(this.scene, this.camera);
-    }
+    this.renderer.render(this.scene, this.camera);
     if (this.phase === 'playing' && this.playerAlive && !(WEAPONS[this.currentWeapon].hasScope && this.scopeStage > 0)) {
       this.renderer.clearDepth();
       this.renderer.render(this.weaponScene, this.weaponCamera);
     }
 
-    this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.05) {
-      this.hudEmitAccum = 0;
-      this.emitHud();
+    if (this.phase === 'playing') {
+      this.hudEmitAccum += dt;
+      if (this.hudEmitAccum >= 0.066) {
+        this.hudEmitAccum = 0;
+        this.emitHud();
+      }
     }
 
     this.fireJustPressed = false;
