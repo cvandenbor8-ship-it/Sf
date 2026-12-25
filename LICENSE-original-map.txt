@@ -1,0 +1,11 @@
+Model Information:
+* title:	Shanghai Map
+* source:	https://sketchfab.com/3d-models/shanghai-map-49f623b8c2b4457d9f770d23555c8fc1
+* author:	Witsanu Superball (https://sketchfab.com/witsanusuperball)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Shanghai Map" (https://sketchfab.com/3d-models/shanghai-map-49f623b8c2b4457d9f770d23555c8fc1) by Witsanu Superball (https://sketchfab.com/witsanusuperball) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

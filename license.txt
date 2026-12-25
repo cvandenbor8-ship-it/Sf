@@ -1,0 +1,4 @@
+
+
+Soldier bodies, faces, hands, uniforms and boots: derived from MakeHuman data, CC0 1.0 (Data Collection AB, Joel Palmius, Jonas Hauquier).
+Sound recordings: Kenney (kenney.nl), OpenGameArt and Freesound/FSD50K authors, CC0 1.0, via the game-sound-effects collection; SFX Kit by Wyzowl, CC0 1.0. Layered and processed for this map.
